@@ -1,0 +1,29 @@
+{
+  "name": "frontend",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "build": "nuxt build",
+    "dev": "nuxt dev",
+    "generate": "nuxt generate",
+    "preview": "nuxt preview",
+    "postinstall": "nuxt prepare"
+  },
+  "dependencies": {
+    "@nuxt/ui": "^4.3.0",
+    "@oxc-minify/binding-win32-x64-msvc": "^0.112.0",
+    "@oxc-parser/binding-win32-x64-msvc": "^0.112.0",
+    "@oxc-transform/binding-win32-x64-msvc": "^0.112.0",
+    "@parcel/watcher-win32-x64": "^2.5.6",
+    "@pinia/nuxt": "^0.11.3",
+    "@tailwindcss/oxide-win32-x64-msvc": "^4.2.1",
+    "@vueuse/core": "^14.2.1",
+    "echarts": "^6.0.0",
+    "graphql": "^16.13.0",
+    "nuxt": "^4.3.1",
+    "villus": "^3.5.2",
+    "vue": "^3.5.28",
+    "vue-echarts": "^8.0.1",
+    "vue-router": "^4.6.4"
+  }
+}
