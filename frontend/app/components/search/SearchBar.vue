@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { useDebounceFn, onClickOutside } from '@vueuse/core'
+import { SEARCH_SUGGESTIONS_QUERY } from '~/graphql/queries'
 
+const config = useRuntimeConfig()
 const query = ref('')
 const isExpanded = ref(false)
 const showResults = ref(false)
@@ -30,11 +32,25 @@ const debouncedSearch = useDebounceFn(async (term: string) => {
     return
   }
   isSearching.value = true
-  // TODO: Replace with actual GraphQL search query via villus
-  // const { data } = await useQuery({ query: SEARCH_PRODUCTS, variables: { term } })
-  await new Promise(resolve => setTimeout(resolve, 300))
-  results.value = []
-  isSearching.value = false
+  try {
+    const res = await $fetch<any>(config.public.graphqlUrl as string, {
+      method: 'POST',
+      body: { query: SEARCH_SUGGESTIONS_QUERY, variables: { query: term, limit: 5 } },
+    })
+    if (res.data?.searchSuggestions) {
+      results.value = res.data.searchSuggestions.map((s: any) => ({
+        id: s.slug,
+        name: s.name,
+        slug: s.slug,
+        imageUrl: s.image || `https://picsum.photos/seed/${s.slug}/100/100`,
+        price: s.price,
+      }))
+    }
+  } catch {
+    results.value = []
+  } finally {
+    isSearching.value = false
+  }
 }, 300)
 
 watch(query, (val) => {
@@ -43,7 +59,6 @@ watch(query, (val) => {
 
 function submitSearch() {
   if (!query.value.trim()) return
-  // Save to recent searches
   const term = query.value.trim()
   recentSearches.value = [term, ...recentSearches.value.filter(s => s !== term)].slice(0, 5)
   navigateTo(`/products?q=${encodeURIComponent(term)}`)

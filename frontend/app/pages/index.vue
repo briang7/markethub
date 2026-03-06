@@ -1,67 +1,28 @@
 <script setup lang="ts">
-// TODO: Wire up with actual GraphQL query via villus
-// import { useQuery } from 'villus'
-// import { FEATURED_PRODUCTS } from '~/graphql/queries/products'
+import { FEATURED_PRODUCTS_QUERY, CATEGORY_TREE_QUERY } from '~/graphql/queries'
 
+const config = useRuntimeConfig()
 const isLoaded = ref(false)
+const featuredProducts = ref<any[]>([])
+const categories = ref<any[]>([])
 
-const categories = [
-  { name: 'Electronics', icon: 'i-heroicons-cpu-chip', slug: 'electronics', color: 'bg-blue-500' },
-  { name: 'Fashion', icon: 'i-heroicons-sparkles', slug: 'fashion', color: 'bg-pink-500' },
-  { name: 'Home & Garden', icon: 'i-heroicons-home-modern', slug: 'home-garden', color: 'bg-green-500' },
-  { name: 'Sports', icon: 'i-heroicons-trophy', slug: 'sports', color: 'bg-orange-500' },
-  { name: 'Books', icon: 'i-heroicons-book-open', slug: 'books', color: 'bg-purple-500' },
-  { name: 'Art', icon: 'i-heroicons-paint-brush', slug: 'art', color: 'bg-rose-500' },
-  { name: 'Food', icon: 'i-heroicons-cake', slug: 'food', color: 'bg-amber-500' },
-  { name: 'Handmade', icon: 'i-heroicons-hand-raised', slug: 'handmade', color: 'bg-teal-500' },
+const categoryIcons: Record<string, { icon: string; color: string }> = {
+  electronics: { icon: 'i-heroicons-cpu-chip', color: 'bg-blue-500' },
+  fashion: { icon: 'i-heroicons-sparkles', color: 'bg-pink-500' },
+  'home-garden': { icon: 'i-heroicons-home-modern', color: 'bg-green-500' },
+  sports: { icon: 'i-heroicons-trophy', color: 'bg-orange-500' },
+  books: { icon: 'i-heroicons-book-open', color: 'bg-purple-500' },
+  art: { icon: 'i-heroicons-paint-brush', color: 'bg-rose-500' },
+  food: { icon: 'i-heroicons-cake', color: 'bg-amber-500' },
+  handmade: { icon: 'i-heroicons-hand-raised', color: 'bg-teal-500' },
+}
+
+const defaultIcons = [
+  { icon: 'i-heroicons-cube', color: 'bg-gray-500' },
+  { icon: 'i-heroicons-gift', color: 'bg-indigo-500' },
+  { icon: 'i-heroicons-heart', color: 'bg-red-500' },
+  { icon: 'i-heroicons-star', color: 'bg-yellow-500' },
 ]
-
-const featuredProducts = ref([
-  {
-    id: '1',
-    slug: 'wireless-noise-cancelling-headphones',
-    name: 'Wireless Noise-Cancelling Headphones',
-    price: 199.99,
-    compareAtPrice: 249.99,
-    rating: 4.5,
-    reviewCount: 128,
-    imageUrl: 'https://picsum.photos/seed/prod1/400/400',
-    vendor: { name: 'AudioTech', slug: 'audiotech' },
-  },
-  {
-    id: '2',
-    slug: 'organic-cotton-tee',
-    name: 'Organic Cotton Premium T-Shirt',
-    price: 34.99,
-    compareAtPrice: null,
-    rating: 4.8,
-    reviewCount: 89,
-    imageUrl: 'https://picsum.photos/seed/prod2/400/400',
-    vendor: { name: 'EcoWear', slug: 'ecowear' },
-  },
-  {
-    id: '3',
-    slug: 'smart-home-hub',
-    name: 'Smart Home Hub Pro',
-    price: 149.99,
-    compareAtPrice: 199.99,
-    rating: 4.2,
-    reviewCount: 56,
-    imageUrl: 'https://picsum.photos/seed/prod3/400/400',
-    vendor: { name: 'SmartLiving', slug: 'smartliving' },
-  },
-  {
-    id: '4',
-    slug: 'handcrafted-leather-wallet',
-    name: 'Handcrafted Leather Wallet',
-    price: 59.99,
-    compareAtPrice: null,
-    rating: 4.9,
-    reviewCount: 203,
-    imageUrl: 'https://picsum.photos/seed/prod4/400/400',
-    vendor: { name: 'CraftHouse', slug: 'crafthouse' },
-  },
-])
 
 const howItWorks = [
   { title: 'Browse', description: 'Explore thousands of unique products from independent sellers.', icon: 'i-heroicons-magnifying-glass', step: 1 },
@@ -70,7 +31,46 @@ const howItWorks = [
   { title: 'Review', description: 'Share your experience and help the community grow.', icon: 'i-heroicons-star', step: 4 },
 ]
 
-onMounted(() => {
+async function fetchData() {
+  try {
+    const [productsRes, categoriesRes] = await Promise.all([
+      $fetch<any>(config.public.graphqlUrl as string, {
+        method: 'POST',
+        body: { query: FEATURED_PRODUCTS_QUERY, variables: { limit: 8 } },
+      }),
+      $fetch<any>(config.public.graphqlUrl as string, {
+        method: 'POST',
+        body: { query: CATEGORY_TREE_QUERY },
+      }),
+    ])
+
+    if (productsRes.data?.featuredProducts) {
+      featuredProducts.value = productsRes.data.featuredProducts.map((p: any) => ({
+        id: p.id,
+        slug: p.slug,
+        name: p.name,
+        price: p.price,
+        compareAtPrice: p.compareAtPrice,
+        rating: p.rating,
+        reviewCount: p.reviewCount,
+        imageUrl: p.images?.[0] || `https://picsum.photos/seed/${p.slug}/400/400`,
+        vendor: { name: p.vendorName, slug: p.vendorName?.toLowerCase().replace(/\s+/g, '-') || '' },
+      }))
+    }
+
+    if (categoriesRes.data?.categoryTree) {
+      categories.value = categoriesRes.data.categoryTree.map((c: any, i: number) => {
+        const mapped = categoryIcons[c.slug] || defaultIcons[i % defaultIcons.length]
+        return { name: c.name, slug: c.slug, icon: mapped.icon, color: mapped.color }
+      })
+    }
+  } catch {
+    // Fallback: show empty state gracefully
+  }
+}
+
+onMounted(async () => {
+  await fetchData()
   isLoaded.value = true
 })
 </script>
@@ -151,7 +151,7 @@ onMounted(() => {
     </section>
 
     <!-- Categories Section -->
-    <section class="py-20 bg-white dark:bg-gray-950">
+    <section v-if="categories.length > 0" class="py-20 bg-white dark:bg-gray-950">
       <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div class="text-center mb-12">
           <h2 class="text-3xl font-bold text-gray-900 dark:text-white mb-3">Shop by Category</h2>
@@ -189,7 +189,7 @@ onMounted(() => {
           <UButton label="View All" to="/products" variant="outline" trailing-icon="i-heroicons-arrow-right" />
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+        <div v-if="featuredProducts.length > 0" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
           <div
             v-for="(product, i) in featuredProducts"
             :key="product.id"
@@ -199,6 +199,10 @@ onMounted(() => {
           >
             <ProductCard :product="product" />
           </div>
+        </div>
+        <div v-else class="text-center py-12 text-gray-500">
+          <UIcon name="i-heroicons-cube" class="w-12 h-12 mx-auto mb-3 text-gray-400" />
+          <p>No featured products available yet.</p>
         </div>
       </div>
     </section>

@@ -16,6 +16,7 @@ from app.graphql.queries.search_queries import SearchQueries
 from app.graphql.queries.user_queries import UserQueries
 from app.graphql.queries.vendor_queries import VendorQueries
 from app.graphql.queries.analytics_queries import AnalyticsQueries
+from app.graphql.queries.wishlist_queries import WishlistQueries
 
 
 @strawberry.type
@@ -29,6 +30,7 @@ class Query(
     CartQueries,
     SearchQueries,
     AnalyticsQueries,
+    WishlistQueries,
 ):
     pass
 

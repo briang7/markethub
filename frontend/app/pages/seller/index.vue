@@ -1,12 +1,25 @@
 <script setup lang="ts">
-// TODO: Wire up with actual GraphQL query via villus
-// import { useQuery } from 'villus'
-// import { SELLER_DASHBOARD_QUERY } from '~/graphql/queries/seller'
+import { VENDOR_ANALYTICS_QUERY, SELLER_ORDERS_QUERY, VENDORS_QUERY } from '~/graphql/queries'
+import { useAuthStore } from '~/stores/auth'
+import { use } from 'echarts/core'
+import { CanvasRenderer } from 'echarts/renderers'
+import { LineChart, PieChart, BarChart } from 'echarts/charts'
+import {
+  TitleComponent,
+  TooltipComponent,
+  LegendComponent,
+  GridComponent,
+} from 'echarts/components'
+import VChart from 'vue-echarts'
+
+use([CanvasRenderer, LineChart, PieChart, BarChart, TitleComponent, TooltipComponent, LegendComponent, GridComponent])
 
 definePageMeta({
   layout: 'seller',
 })
 
+const config = useRuntimeConfig()
+const authStore = useAuthStore()
 const isLoading = ref(true)
 
 interface KPI {
@@ -20,91 +33,155 @@ interface KPI {
 
 const kpis = ref<KPI[]>([])
 const recentOrders = ref<any[]>([])
+const analytics = ref<any>(null)
 const animatedValues = reactive<Record<string, number>>({})
 
 function animateCounter(key: string, target: number, duration: number = 1500) {
-  const start = 0
   const startTime = performance.now()
-
   function update(currentTime: number) {
     const elapsed = currentTime - startTime
     const progress = Math.min(elapsed / duration, 1)
-    // Ease out cubic
     const eased = 1 - Math.pow(1 - progress, 3)
-    animatedValues[key] = Math.floor(start + (target - start) * eased)
-
-    if (progress < 1) {
-      requestAnimationFrame(update)
-    } else {
-      animatedValues[key] = target
-    }
+    animatedValues[key] = Math.floor(target * eased)
+    if (progress < 1) requestAnimationFrame(update)
+    else animatedValues[key] = target
   }
-
   requestAnimationFrame(update)
 }
 
 async function fetchDashboard() {
   isLoading.value = true
-  // TODO: Replace with actual GraphQL query
-  await new Promise(resolve => setTimeout(resolve, 800))
+  try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+    if (authStore.accessToken) headers.Authorization = `Bearer ${authStore.accessToken}`
 
-  kpis.value = [
-    {
-      label: 'Revenue',
-      value: 12480,
-      displayValue: '$12,480',
-      change: 12.5,
-      icon: 'i-heroicons-banknotes',
-      color: 'bg-green-500',
-    },
-    {
-      label: 'Orders',
-      value: 156,
-      displayValue: '156',
-      change: 8.2,
-      icon: 'i-heroicons-shopping-bag',
-      color: 'bg-blue-500',
-    },
-    {
-      label: 'Products',
-      value: 24,
-      displayValue: '24',
-      change: 0,
-      icon: 'i-heroicons-cube',
-      color: 'bg-purple-500',
-    },
-    {
-      label: 'Rating',
-      value: 47,
-      displayValue: '4.7',
-      change: 0.3,
-      icon: 'i-heroicons-star',
-      color: 'bg-amber-500',
-    },
-  ]
-
-  recentOrders.value = [
-    { id: 'so1', orderNumber: 'MH-2026-156', customer: 'Sarah M.', product: 'Wireless Headphones Pro', total: 199.99, status: 'pending', date: '2026-03-01' },
-    { id: 'so2', orderNumber: 'MH-2026-155', customer: 'James K.', product: 'Studio Monitors', total: 349.99, status: 'processing', date: '2026-02-28' },
-    { id: 'so3', orderNumber: 'MH-2026-154', customer: 'Olivia P.', product: 'Bluetooth Speaker', total: 79.99, status: 'shipped', date: '2026-02-27' },
-    { id: 'so4', orderNumber: 'MH-2026-153', customer: 'Michael R.', product: 'USB DAC', total: 59.99, status: 'delivered', date: '2026-02-26' },
-    { id: 'so5', orderNumber: 'MH-2026-152', customer: 'Emma L.', product: 'In-Ear Monitors', total: 149.99, status: 'delivered', date: '2026-02-25' },
-  ]
-
-  isLoading.value = false
-
-  // Animate counters after data loads
-  nextTick(() => {
-    kpis.value.forEach((kpi, i) => {
-      setTimeout(() => {
-        animateCounter(kpi.label, kpi.value)
-      }, i * 150)
+    // First get the vendor ID for this seller
+    const vendorsRes = await $fetch<any>(config.public.graphqlUrl as string, {
+      method: 'POST',
+      headers,
+      body: { query: VENDORS_QUERY },
     })
-  })
+
+    const myVendor = vendorsRes.data?.vendors?.find((v: any) => v.userId === authStore.user?.id)
+    if (!myVendor) {
+      isLoading.value = false
+      return
+    }
+
+    const [analyticsRes, ordersRes] = await Promise.all([
+      $fetch<any>(config.public.graphqlUrl as string, {
+        method: 'POST',
+        headers,
+        body: { query: VENDOR_ANALYTICS_QUERY, variables: { vendorId: myVendor.id } },
+      }),
+      $fetch<any>(config.public.graphqlUrl as string, {
+        method: 'POST',
+        headers,
+        body: { query: SELLER_ORDERS_QUERY, variables: { vendorId: myVendor.id } },
+      }),
+    ])
+
+    if (analyticsRes.data?.vendorAnalytics) {
+      analytics.value = analyticsRes.data.vendorAnalytics
+      const a = analytics.value
+
+      kpis.value = [
+        { label: 'Revenue', value: Math.round(a.totalRevenue), displayValue: `$${Math.round(a.totalRevenue).toLocaleString()}`, change: 0, icon: 'i-heroicons-banknotes', color: 'bg-green-500' },
+        { label: 'Orders', value: a.totalOrders, displayValue: String(a.totalOrders), change: 0, icon: 'i-heroicons-shopping-bag', color: 'bg-blue-500' },
+        { label: 'Products', value: a.totalProducts, displayValue: String(a.totalProducts), change: 0, icon: 'i-heroicons-cube', color: 'bg-purple-500' },
+        { label: 'Rating', value: Math.round(a.averageRating * 10), displayValue: a.averageRating.toFixed(1), change: 0, icon: 'i-heroicons-star', color: 'bg-amber-500' },
+      ]
+    }
+
+    if (ordersRes.data?.sellerOrders) {
+      recentOrders.value = ordersRes.data.sellerOrders.slice(0, 5).map((o: any) => ({
+        id: o.id,
+        orderNumber: o.orderNumber,
+        customer: o.shippingAddress ? `${o.shippingAddress.firstName} ${o.shippingAddress.lastName?.charAt(0)}.` : 'Customer',
+        product: o.items?.[0]?.productName || 'Product',
+        total: o.total,
+        status: o.status,
+        date: o.createdAt,
+      }))
+    }
+  } catch {
+    // Handle error
+  } finally {
+    isLoading.value = false
+    nextTick(() => {
+      kpis.value.forEach((kpi, i) => {
+        setTimeout(() => animateCounter(kpi.label, kpi.value), i * 150)
+      })
+    })
+  }
 }
+
+// ECharts options
+const revenueChartOption = computed(() => {
+  if (!analytics.value?.revenueChart) return {}
+  const data = analytics.value.revenueChart
+  return {
+    tooltip: { trigger: 'axis', formatter: (params: any) => {
+      const p = params[0]
+      return `${p.name}<br/>Revenue: $${p.value.toLocaleString()}`
+    }},
+    grid: { left: 50, right: 20, top: 20, bottom: 30 },
+    xAxis: { type: 'category', data: data.map((d: any) => d.date.slice(5)), axisLabel: { fontSize: 10 }, boundaryGap: false },
+    yAxis: { type: 'value', axisLabel: { formatter: (v: number) => `$${v}` } },
+    series: [{
+      type: 'line',
+      data: data.map((d: any) => d.revenue),
+      smooth: true,
+      areaStyle: { opacity: 0.15 },
+      lineStyle: { width: 2 },
+      itemStyle: { color: '#3b82f6' },
+    }],
+  }
+})
+
+const orderStatusChartOption = computed(() => {
+  if (!analytics.value?.orderStatusBreakdown) return {}
+  const data = analytics.value.orderStatusBreakdown
+  const colors: Record<string, string> = { pending: '#f59e0b', paid: '#3b82f6', processing: '#8b5cf6', shipped: '#06b6d4', delivered: '#10b981', cancelled: '#ef4444', refunded: '#6b7280' }
+  return {
+    tooltip: { trigger: 'item' },
+    legend: { bottom: 0, textStyle: { fontSize: 11 } },
+    series: [{
+      type: 'pie',
+      radius: ['40%', '70%'],
+      avoidLabelOverlap: false,
+      itemStyle: { borderRadius: 6, borderColor: '#fff', borderWidth: 2 },
+      label: { show: false },
+      emphasis: { label: { show: true, fontSize: 14, fontWeight: 'bold' } },
+      data: data.map((d: any) => ({
+        name: d.status.charAt(0).toUpperCase() + d.status.slice(1),
+        value: d.count,
+        itemStyle: { color: colors[d.status] || '#6b7280' },
+      })),
+    }],
+  }
+})
+
+const topProductsChartOption = computed(() => {
+  if (!analytics.value?.topProducts?.length) return null
+  const data = analytics.value.topProducts.slice(0, 5)
+  return {
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+    grid: { left: 120, right: 30, top: 10, bottom: 30 },
+    xAxis: { type: 'value', axisLabel: { formatter: (v: number) => `$${v}` } },
+    yAxis: { type: 'category', data: data.map((d: any) => d.name).reverse(), axisLabel: { fontSize: 11 } },
+    series: [{
+      type: 'bar',
+      data: data.map((d: any) => d.revenue).reverse(),
+      itemStyle: { color: '#8b5cf6', borderRadius: [0, 4, 4, 0] },
+      barWidth: '60%',
+    }],
+  }
+})
 
 const statusConfig: Record<string, { color: string; icon: string }> = {
   pending: { color: 'warning', icon: 'i-heroicons-clock' },
+  paid: { color: 'info', icon: 'i-heroicons-check' },
   processing: { color: 'info', icon: 'i-heroicons-arrow-path' },
   shipped: { color: 'primary', icon: 'i-heroicons-truck' },
   delivered: { color: 'success', icon: 'i-heroicons-check-circle' },
@@ -157,24 +234,9 @@ onMounted(() => {
         :style="{ animationDelay: `${i * 100}ms` }"
       >
         <div class="flex items-center justify-between mb-4">
-          <div
-            class="w-10 h-10 rounded-xl flex items-center justify-center text-white"
-            :class="kpi.color"
-          >
+          <div class="w-10 h-10 rounded-xl flex items-center justify-center text-white" :class="kpi.color">
             <UIcon :name="kpi.icon" class="w-5 h-5" />
           </div>
-          <UBadge
-            v-if="kpi.change !== 0"
-            :color="kpi.change > 0 ? 'success' : 'error'"
-            variant="subtle"
-            size="sm"
-          >
-            <UIcon
-              :name="kpi.change > 0 ? 'i-heroicons-arrow-trending-up' : 'i-heroicons-arrow-trending-down'"
-              class="w-3 h-3 mr-0.5"
-            />
-            {{ kpi.change > 0 ? '+' : '' }}{{ kpi.change }}%
-          </UBadge>
         </div>
         <div class="text-3xl font-bold text-gray-900 dark:text-white tabular-nums">
           {{ formatAnimatedValue(kpi) }}
@@ -185,38 +247,34 @@ onMounted(() => {
 
     <!-- Charts Row -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-      <!-- Revenue Chart Placeholder -->
+      <!-- Revenue Chart -->
       <div class="rounded-2xl bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-6">
-        <div class="flex items-center justify-between mb-6">
-          <h2 class="text-lg font-semibold text-gray-900 dark:text-white">Revenue Overview</h2>
-          <select class="text-sm border border-gray-300 dark:border-gray-700 rounded-lg px-3 py-1.5 bg-white dark:bg-gray-900 text-gray-900 dark:text-white">
-            <option>Last 7 days</option>
-            <option>Last 30 days</option>
-            <option>Last 90 days</option>
-          </select>
+        <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">Revenue Overview (30 Days)</h2>
+        <div v-if="analytics?.revenueChart" class="h-64">
+          <v-chart :option="revenueChartOption" autoresize />
         </div>
-        <!-- Chart placeholder - will use vue-echarts later -->
-        <div class="h-64 rounded-xl bg-gradient-to-br from-primary/5 to-primary/10 flex items-center justify-center border-2 border-dashed border-primary/20">
-          <div class="text-center">
-            <UIcon name="i-heroicons-chart-bar" class="w-12 h-12 text-primary/40 mx-auto mb-2" />
-            <p class="text-sm text-gray-500">ECharts revenue chart will render here</p>
-            <p class="text-xs text-gray-400 mt-1">vue-echarts integration pending</p>
-          </div>
+        <div v-else class="h-64 flex items-center justify-center text-gray-400">
+          <p class="text-sm">No revenue data available</p>
         </div>
       </div>
 
       <!-- Orders by Status -->
       <div class="rounded-2xl bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-6">
-        <div class="flex items-center justify-between mb-6">
-          <h2 class="text-lg font-semibold text-gray-900 dark:text-white">Orders by Status</h2>
+        <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">Orders by Status</h2>
+        <div v-if="analytics?.orderStatusBreakdown?.length" class="h-64">
+          <v-chart :option="orderStatusChartOption" autoresize />
         </div>
-        <div class="h-64 rounded-xl bg-gradient-to-br from-purple-500/5 to-purple-500/10 flex items-center justify-center border-2 border-dashed border-purple-500/20">
-          <div class="text-center">
-            <UIcon name="i-heroicons-chart-pie" class="w-12 h-12 text-purple-400/40 mx-auto mb-2" />
-            <p class="text-sm text-gray-500">ECharts donut chart will render here</p>
-            <p class="text-xs text-gray-400 mt-1">vue-echarts integration pending</p>
-          </div>
+        <div v-else class="h-64 flex items-center justify-center text-gray-400">
+          <p class="text-sm">No order data available</p>
         </div>
+      </div>
+    </div>
+
+    <!-- Top Products Chart -->
+    <div v-if="topProductsChartOption" class="rounded-2xl bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-6">
+      <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">Top Products by Revenue</h2>
+      <div class="h-64">
+        <v-chart :option="topProductsChartOption" autoresize />
       </div>
     </div>
 
@@ -229,6 +287,11 @@ onMounted(() => {
 
       <div v-if="isLoading" class="p-6 space-y-4">
         <USkeleton v-for="n in 5" :key="n" class="h-14 w-full" />
+      </div>
+
+      <div v-else-if="recentOrders.length === 0" class="p-12 text-center text-gray-500">
+        <UIcon name="i-heroicons-inbox" class="w-10 h-10 mx-auto mb-2 text-gray-400" />
+        <p class="text-sm">No orders yet</p>
       </div>
 
       <div v-else class="overflow-x-auto">

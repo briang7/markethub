@@ -1,11 +1,9 @@
 <script setup lang="ts">
 import { useCartStore } from '~/stores/cart'
-
-// TODO: Wire up with actual GraphQL query via villus
-// import { useQuery } from 'villus'
-// import { PRODUCT_DETAIL_QUERY } from '~/graphql/queries/products'
+import { PRODUCT_QUERY, PRODUCT_REVIEWS_QUERY, PRODUCTS_QUERY } from '~/graphql/queries'
 
 const route = useRoute()
+const config = useRuntimeConfig()
 const cartStore = useCartStore()
 
 const isLoading = ref(true)
@@ -15,99 +13,121 @@ const selectedVariant = ref<string | null>(null)
 const quantity = ref(1)
 const activeTab = ref('description')
 
-interface Review {
-  id: string
-  author: string
-  rating: number
-  date: string
-  content: string
-  avatar: string
-}
-
 const product = ref<any>(null)
 const relatedProducts = ref<any[]>([])
-const reviews = ref<Review[]>([])
+const reviews = ref<any[]>([])
+
+async function gql(query: string, variables: Record<string, any> = {}) {
+  const res = await $fetch<any>(config.public.graphqlUrl as string, {
+    method: 'POST',
+    body: { query, variables },
+  })
+  return res.data
+}
+
+function mapProductCard(p: any) {
+  return {
+    id: p.id,
+    slug: p.slug,
+    name: p.name,
+    price: p.price,
+    compareAtPrice: p.compareAtPrice,
+    rating: p.rating,
+    reviewCount: p.reviewCount,
+    imageUrl: p.images?.[0] || 'https://picsum.photos/seed/fallback/400/400',
+    vendor: {
+      name: p.vendorName || '',
+      slug: (p.vendorName || '').toLowerCase().replace(/\s+/g, '-'),
+    },
+  }
+}
 
 async function fetchProduct() {
   isLoading.value = true
-  // TODO: Replace with actual GraphQL query
-  await new Promise(resolve => setTimeout(resolve, 600))
+  try {
+    const slug = route.params.slug as string
 
-  product.value = {
-    id: '1',
-    slug: route.params.slug,
-    name: 'Wireless Noise-Cancelling Headphones Pro',
-    description: 'Experience premium sound quality with our flagship noise-cancelling headphones. Featuring advanced Active Noise Cancellation (ANC) technology, 40-hour battery life, and ultra-comfortable memory foam ear cushions. Perfect for commuters, remote workers, and audiophiles alike.\n\nKey Features:\n- 40mm custom drivers for rich, detailed sound\n- Adaptive ANC with transparency mode\n- Bluetooth 5.3 with multipoint connection\n- Foldable design with premium carrying case\n- Built-in microphone with AI noise reduction for calls',
-    price: 199.99,
-    compareAtPrice: 249.99,
-    rating: 4.5,
-    reviewCount: 128,
-    stock: 24,
-    sku: 'WH-PRO-001',
-    category: 'Electronics',
-    tags: ['headphones', 'wireless', 'noise-cancelling'],
-    images: [
-      'https://picsum.photos/seed/detail1/800/800',
-      'https://picsum.photos/seed/detail2/800/800',
-      'https://picsum.photos/seed/detail3/800/800',
-      'https://picsum.photos/seed/detail4/800/800',
-    ],
-    variants: [
-      { id: 'v1', name: 'Midnight Black', value: 'black', inStock: true },
-      { id: 'v2', name: 'Pearl White', value: 'white', inStock: true },
-      { id: 'v3', name: 'Navy Blue', value: 'blue', inStock: false },
-    ],
-    vendor: {
-      id: 'vendor-1',
-      name: 'AudioTech',
-      slug: 'audiotech',
-      rating: 4.7,
-      totalSales: 1250,
-      avatar: 'https://picsum.photos/seed/vendor1/100/100',
-      description: 'Premium audio equipment for discerning listeners.',
-    },
+    // Fetch product + reviews in parallel
+    const [productData, reviewsData] = await Promise.all([
+      gql(PRODUCT_QUERY, { slug }),
+      null, // We'll fetch reviews after we have the product ID
+    ])
+
+    const p = productData?.product
+    if (!p) {
+      isLoading.value = false
+      return
+    }
+
+    product.value = {
+      id: p.id,
+      slug: p.slug,
+      name: p.name,
+      description: p.description,
+      shortDescription: p.shortDescription,
+      price: p.price,
+      compareAtPrice: p.compareAtPrice,
+      rating: p.rating,
+      reviewCount: p.reviewCount,
+      stock: p.stock,
+      sku: p.sku,
+      category: p.categoryName,
+      categoryId: p.categoryId,
+      tags: p.tags || [],
+      images: p.images?.length ? p.images : ['https://picsum.photos/seed/fallback/800/800'],
+      variants: (p.variants || []).map((v: any, i: number) => ({
+        id: `v${i}`,
+        name: v.name,
+        sku: v.sku,
+        price: v.price,
+        stock: v.stock,
+        inStock: v.stock > 0,
+        attributes: v.attributes || {},
+      })),
+      vendor: {
+        id: p.vendorId,
+        name: p.vendorName,
+        slug: (p.vendorName || '').toLowerCase().replace(/\s+/g, '-'),
+        rating: 0,
+        totalSales: 0,
+        avatar: `https://api.dicebear.com/7.x/initials/svg?seed=${p.vendorName}`,
+        description: '',
+      },
+    }
+
+    // Set default variant
+    if (product.value.variants.length > 0) {
+      const firstInStock = product.value.variants.find((v: any) => v.inStock)
+      selectedVariant.value = firstInStock?.id || product.value.variants[0].id
+    }
+
+    // Fetch reviews and related products in parallel
+    const [revData, relatedData] = await Promise.all([
+      gql(PRODUCT_REVIEWS_QUERY, { productId: p.id }),
+      gql(PRODUCTS_QUERY, { first: 4, categoryId: p.categoryId }),
+    ])
+
+    if (revData?.productReviews) {
+      reviews.value = revData.productReviews.map((r: any) => ({
+        id: r.id,
+        author: r.userName,
+        rating: r.rating,
+        title: r.title,
+        date: r.createdAt,
+        content: r.comment,
+        avatar: `https://api.dicebear.com/7.x/initials/svg?seed=${r.userName}`,
+      }))
+    }
+
+    if (relatedData?.products?.edges) {
+      relatedProducts.value = relatedData.products.edges
+        .map((e: any) => mapProductCard(e.node))
+        .filter((rp: any) => rp.slug !== slug)
+        .slice(0, 4)
+    }
+  } catch (err) {
+    console.error('Failed to fetch product:', err)
   }
-
-  reviews.value = [
-    {
-      id: 'r1',
-      author: 'Sarah M.',
-      rating: 5,
-      date: '2026-02-15',
-      content: 'Best headphones I\'ve ever owned. The noise cancellation is incredible and the sound quality is superb. Battery life is exactly as advertised.',
-      avatar: 'https://picsum.photos/seed/avatar1/50/50',
-    },
-    {
-      id: 'r2',
-      author: 'James K.',
-      rating: 4,
-      date: '2026-02-10',
-      content: 'Great sound and very comfortable. Only minor issue is the Bluetooth occasionally drops when far from the device. Otherwise excellent.',
-      avatar: 'https://picsum.photos/seed/avatar2/50/50',
-    },
-    {
-      id: 'r3',
-      author: 'Olivia P.',
-      rating: 5,
-      date: '2026-01-28',
-      content: 'Worth every penny. I use them daily for work calls and music. The transparency mode is a nice touch for quick conversations.',
-      avatar: 'https://picsum.photos/seed/avatar3/50/50',
-    },
-  ]
-
-  relatedProducts.value = Array.from({ length: 4 }, (_, i) => ({
-    id: `related-${i}`,
-    slug: `related-product-${i}`,
-    name: [`Studio Monitor Headphones`, `Bluetooth Speaker`, `USB-C DAC`, `Wireless Earbuds`][i],
-    price: [149.99, 79.99, 59.99, 129.99][i],
-    compareAtPrice: i === 0 ? 179.99 : null,
-    rating: [4.3, 4.6, 4.1, 4.7][i],
-    reviewCount: [45, 89, 23, 156][i],
-    imageUrl: `https://picsum.photos/seed/related${i}/400/400`,
-    vendor: { name: 'AudioTech', slug: 'audiotech' },
-  }))
-
-  selectedVariant.value = product.value.variants[0]?.id || null
   isLoading.value = false
 }
 
@@ -116,7 +136,12 @@ async function addToCart() {
   isAddingToCart.value = true
   try {
     const variant = product.value.variants?.find((v: any) => v.id === selectedVariant.value)
-    await cartStore.addToCart(product.value.id, quantity.value, variant?.name || '')
+    await cartStore.addToCart(product.value.id, quantity.value, variant?.name || '', {
+      name: product.value.name,
+      image: product.value.images?.[0] || '',
+      price: variant?.price || product.value.price,
+      stock: product.value.stock,
+    })
   } catch {
     // Error is stored in cartStore.error
   }
@@ -135,6 +160,14 @@ function formatDate(d: string) {
 const discountPercent = computed(() => {
   if (!product.value?.compareAtPrice || product.value.compareAtPrice <= product.value.price) return null
   return Math.round((1 - product.value.price / product.value.compareAtPrice) * 100)
+})
+
+// Re-fetch when slug changes (navigation between products)
+watch(() => route.params.slug, () => {
+  selectedImageIndex.value = 0
+  quantity.value = 1
+  activeTab.value = 'description'
+  fetchProduct()
 })
 
 onMounted(() => {
@@ -172,12 +205,21 @@ onMounted(() => {
       </div>
     </div>
 
+    <!-- Not found -->
+    <div v-else-if="!product" class="text-center py-20">
+      <div class="w-20 h-20 rounded-full bg-gray-100 dark:bg-gray-800 flex items-center justify-center mx-auto mb-4">
+        <UIcon name="i-heroicons-exclamation-triangle" class="w-10 h-10 text-gray-400" />
+      </div>
+      <h3 class="text-lg font-semibold text-gray-900 dark:text-white mb-2">Product not found</h3>
+      <p class="text-gray-500 mb-6">The product you're looking for doesn't exist or has been removed.</p>
+      <UButton label="Browse Products" to="/products" variant="outline" />
+    </div>
+
     <!-- Product detail -->
-    <div v-else-if="product" class="space-y-16">
+    <div v-else class="space-y-16">
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-12">
         <!-- Image gallery -->
         <div class="space-y-4">
-          <!-- Main image -->
           <div class="relative aspect-square rounded-2xl overflow-hidden bg-gray-100 dark:bg-gray-800">
             <Transition
               mode="out-in"
@@ -205,7 +247,6 @@ onMounted(() => {
             </UBadge>
           </div>
 
-          <!-- Thumbnails -->
           <div class="grid grid-cols-4 gap-3">
             <button
               v-for="(img, i) in product.images"
@@ -223,7 +264,6 @@ onMounted(() => {
 
         <!-- Product info -->
         <div class="space-y-6">
-          <!-- Vendor -->
           <NuxtLink
             :to="`/vendor/${product.vendor.slug}`"
             class="inline-flex items-center gap-2 text-sm text-primary font-medium hover:underline"
@@ -232,10 +272,8 @@ onMounted(() => {
             {{ product.vendor.name }}
           </NuxtLink>
 
-          <!-- Name -->
           <h1 class="text-3xl font-bold text-gray-900 dark:text-white">{{ product.name }}</h1>
 
-          <!-- Rating -->
           <div class="flex items-center gap-3">
             <div class="flex items-center gap-0.5">
               <UIcon
@@ -251,7 +289,6 @@ onMounted(() => {
             </span>
           </div>
 
-          <!-- Price -->
           <div class="flex items-baseline gap-3">
             <span class="text-4xl font-bold text-gray-900 dark:text-white">
               {{ formatPrice(product.price) }}
@@ -268,8 +305,8 @@ onMounted(() => {
           </div>
 
           <!-- Variants -->
-          <div v-if="product.variants && product.variants.length > 0">
-            <label class="text-sm font-semibold text-gray-900 dark:text-white mb-3 block">Color</label>
+          <div v-if="product.variants.length > 0">
+            <label class="text-sm font-semibold text-gray-900 dark:text-white mb-3 block">Option</label>
             <div class="flex flex-wrap gap-2">
               <button
                 v-for="variant in product.variants"
@@ -349,11 +386,9 @@ onMounted(() => {
             </div>
             <div class="flex gap-2">
               <span class="font-medium text-gray-700 dark:text-gray-300">Category:</span>
-              <NuxtLink :to="`/products?category=${product.category.toLowerCase()}`" class="text-primary hover:underline">
-                {{ product.category }}
-              </NuxtLink>
+              <span class="text-primary">{{ product.category }}</span>
             </div>
-            <div class="flex gap-2 items-center">
+            <div v-if="product.tags.length" class="flex gap-2 items-center">
               <span class="font-medium text-gray-700 dark:text-gray-300">Tags:</span>
               <div class="flex gap-1">
                 <UBadge v-for="tag in product.tags" :key="tag" variant="subtle" size="sm">
@@ -385,21 +420,22 @@ onMounted(() => {
                 : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'"
               @click="activeTab = 'reviews'"
             >
-              Reviews ({{ product.reviewCount }})
+              Reviews ({{ reviews.length }})
             </button>
           </div>
         </div>
 
         <div class="py-8">
-          <!-- Description tab -->
           <div v-if="activeTab === 'description'" class="prose dark:prose-invert max-w-none">
             <p v-for="(paragraph, i) in product.description.split('\n\n')" :key="i" class="text-gray-600 dark:text-gray-400 whitespace-pre-line">
               {{ paragraph }}
             </p>
           </div>
 
-          <!-- Reviews tab -->
           <div v-else-if="activeTab === 'reviews'" class="space-y-6">
+            <div v-if="reviews.length === 0" class="text-center py-12 text-gray-500">
+              No reviews yet for this product.
+            </div>
             <div
               v-for="review in reviews"
               :key="review.id"
@@ -409,7 +445,10 @@ onMounted(() => {
                 <img :src="review.avatar" :alt="review.author" class="w-10 h-10 rounded-full">
                 <div class="flex-1">
                   <div class="flex items-center justify-between mb-1">
-                    <span class="font-semibold text-gray-900 dark:text-white">{{ review.author }}</span>
+                    <div>
+                      <span class="font-semibold text-gray-900 dark:text-white">{{ review.author }}</span>
+                      <span v-if="review.title" class="text-gray-500 ml-2">— {{ review.title }}</span>
+                    </div>
                     <span class="text-xs text-gray-500">{{ formatDate(review.date) }}</span>
                   </div>
                   <div class="flex items-center gap-0.5 mb-3">
@@ -438,21 +477,13 @@ onMounted(() => {
             <NuxtLink :to="`/vendor/${product.vendor.slug}`" class="text-lg font-semibold text-gray-900 dark:text-white hover:text-primary transition-colors">
               {{ product.vendor.name }}
             </NuxtLink>
-            <div class="flex items-center gap-4 mt-1 text-sm text-gray-500">
-              <span class="flex items-center gap-1">
-                <UIcon name="i-heroicons-star-solid" class="w-4 h-4 text-amber-400" />
-                {{ product.vendor.rating }}
-              </span>
-              <span>{{ product.vendor.totalSales.toLocaleString() }} sales</span>
-            </div>
-            <p class="text-sm text-gray-600 dark:text-gray-400 mt-2">{{ product.vendor.description }}</p>
             <UButton :to="`/vendor/${product.vendor.slug}`" label="Visit Store" variant="outline" size="sm" class="mt-3" />
           </div>
         </div>
       </div>
 
       <!-- Related Products -->
-      <div>
+      <div v-if="relatedProducts.length > 0">
         <h2 class="text-2xl font-bold text-gray-900 dark:text-white mb-6">You Might Also Like</h2>
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
           <ProductCard v-for="rp in relatedProducts" :key="rp.id" :product="rp" />

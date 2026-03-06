@@ -85,8 +85,8 @@ export const PRODUCTS_QUERY = `
   query Products(
     $first: Int = 20
     $after: String
-    $categoryId: String
-    $vendorId: String
+    $categoryId: PyObjectId
+    $vendorId: PyObjectId
     $minPrice: Float
     $maxPrice: Float
     $minRating: Float
@@ -337,7 +337,7 @@ export const ORDER_QUERY = `
 // ---------------------------------------------------------------------------
 
 export const PRODUCT_REVIEWS_QUERY = `
-  query ProductReviews($productId: String!) {
+  query ProductReviews($productId: PyObjectId!) {
     productReviews(productId: $productId) {
       id
       userId
@@ -445,7 +445,7 @@ export const SEARCH_SUGGESTIONS_QUERY = `
 // ---------------------------------------------------------------------------
 
 export const SELLER_ORDERS_QUERY = `
-  query SellerOrders($vendorId: String!, $status: String) {
+  query SellerOrders($vendorId: PyObjectId!, $status: String) {
     sellerOrders(vendorId: $vendorId, status: $status) {
       id
       userId
@@ -482,27 +482,51 @@ export const SELLER_ORDERS_QUERY = `
   }
 `
 
-/**
- * Placeholder for vendor analytics query.
- * The backend does not yet expose a dedicated analytics resolver;
- * for now the seller dashboard will derive metrics from SELLER_ORDERS_QUERY
- * and VENDOR_QUERY data client-side.
- */
 export const VENDOR_ANALYTICS_QUERY = `
-  query VendorAnalytics($vendorId: String!) {
-    vendor: vendorById(id: $vendorId) {
-      id
-      storeName
-      rating
-      totalSales
+  query VendorAnalytics($vendorId: PyObjectId!) {
+    vendorAnalytics(vendorId: $vendorId) {
       totalRevenue
-      createdAt
+      totalOrders
+      totalProducts
+      averageRating
+      revenueChart {
+        date
+        revenue
+        orders
+      }
+      orderStatusBreakdown {
+        status
+        count
+      }
+      topProducts {
+        productId
+        name
+        revenue
+        unitsSold
+      }
+      recentReviewsCount
     }
-    sellerOrders(vendorId: $vendorId) {
+  }
+`
+
+// ---------------------------------------------------------------------------
+// Wishlist
+// ---------------------------------------------------------------------------
+
+export const MY_WISHLIST_QUERY = `
+  query MyWishlist {
+    myWishlist {
       id
-      orderNumber
-      total
-      status
+      name
+      slug
+      shortDescription
+      vendorName
+      images
+      price
+      compareAtPrice
+      stock
+      rating
+      reviewCount
       createdAt
     }
   }

@@ -124,6 +124,12 @@ export const useAuthStore = defineStore('auth', {
         this._persistTokens()
 
         await this.fetchMe()
+
+        // Sync guest cart to server after registration
+        const { useCartStore } = await import('./cart')
+        const cartStore = useCartStore()
+        await cartStore.syncGuestCart()
+        await cartStore.fetchCart()
       } catch (err: any) {
         const message = err?.data?.detail || err?.message || 'Registration failed'
         this.error = message
@@ -148,6 +154,12 @@ export const useAuthStore = defineStore('auth', {
         this._persistTokens()
 
         await this.fetchMe()
+
+        // Sync guest cart to server after login
+        const { useCartStore } = await import('./cart')
+        const cartStore = useCartStore()
+        await cartStore.syncGuestCart()
+        await cartStore.fetchCart()
       } catch (err: any) {
         const message = err?.data?.detail || err?.message || 'Invalid email or password'
         this.error = message

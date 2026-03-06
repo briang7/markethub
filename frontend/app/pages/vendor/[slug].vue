@@ -1,9 +1,8 @@
 <script setup lang="ts">
-// TODO: Wire up with actual GraphQL query via villus
-// import { useQuery } from 'villus'
-// import { VENDOR_DETAIL_QUERY } from '~/graphql/queries/vendors'
+import { VENDOR_QUERY, PRODUCTS_QUERY } from '~/graphql/queries'
 
 const route = useRoute()
+const config = useRuntimeConfig()
 
 const isLoading = ref(true)
 const vendor = ref<any>(null)
@@ -17,45 +16,79 @@ const sortOptions = [
   { value: 'popular', label: 'Most Popular' },
 ]
 
+const sortMap: Record<string, { sortBy: string; sortOrder: string }> = {
+  newest: { sortBy: 'created_at', sortOrder: 'desc' },
+  'price-asc': { sortBy: 'price', sortOrder: 'asc' },
+  'price-desc': { sortBy: 'price', sortOrder: 'desc' },
+  popular: { sortBy: 'rating', sortOrder: 'desc' },
+}
+
 async function fetchVendor() {
   isLoading.value = true
-  // TODO: Replace with actual GraphQL query
-  await new Promise(resolve => setTimeout(resolve, 700))
+  try {
+    const slug = route.params.slug as string
 
-  vendor.value = {
-    id: 'v1',
-    slug: route.params.slug,
-    name: 'AudioTech',
-    tagline: 'Premium audio equipment for discerning listeners',
-    description: 'Founded in 2020, AudioTech specializes in premium audio equipment designed for audiophiles and music professionals. Each product is meticulously engineered for exceptional sound quality and durability.',
-    bannerUrl: 'https://picsum.photos/seed/banner1/1600/400',
-    logoUrl: 'https://picsum.photos/seed/vendor1/200/200',
-    rating: 4.7,
-    totalReviews: 892,
-    totalSales: 5430,
-    totalProducts: 24,
-    memberSince: '2020-03-15',
-    location: 'San Francisco, CA',
-    responseTime: 'Usually within 2 hours',
+    const vendorRes = await $fetch<any>(config.public.graphqlUrl as string, {
+      method: 'POST',
+      body: { query: VENDOR_QUERY, variables: { slug } },
+    })
+
+    if (vendorRes.data?.vendor) {
+      const v = vendorRes.data.vendor
+      vendor.value = {
+        id: v.id,
+        slug: v.slug,
+        name: v.storeName,
+        description: v.description,
+        bannerUrl: v.banner || `https://picsum.photos/seed/banner-${v.slug}/1600/400`,
+        logoUrl: v.logo || `https://picsum.photos/seed/logo-${v.slug}/200/200`,
+        rating: v.rating,
+        totalSales: v.totalSales,
+        totalRevenue: v.totalRevenue,
+        memberSince: v.createdAt,
+      }
+
+      await fetchProducts(v.id)
+    }
+  } catch {
+    // Handle error
+  } finally {
+    isLoading.value = false
   }
-
-  products.value = Array.from({ length: 8 }, (_, i) => ({
-    id: `vp-${i}`,
-    slug: `vendor-product-${i}`,
-    name: [
-      'Wireless Headphones Pro', 'Studio Monitors', 'Bluetooth Speaker', 'USB DAC',
-      'In-Ear Monitors', 'Portable Amplifier', 'Microphone Bundle', 'Audio Interface',
-    ][i],
-    price: [199.99, 349.99, 79.99, 59.99, 149.99, 89.99, 129.99, 219.99][i],
-    compareAtPrice: i % 3 === 0 ? [249.99, 399.99, 99.99, 79.99, 179.99, 109.99, 159.99, 269.99][i] : null,
-    rating: [4.5, 4.8, 4.6, 4.1, 4.7, 4.3, 4.9, 4.4][i],
-    reviewCount: [128, 45, 89, 23, 67, 34, 156, 78][i],
-    imageUrl: `https://picsum.photos/seed/vp${i}/400/400`,
-    vendor: { name: 'AudioTech', slug: route.params.slug as string },
-  }))
-
-  isLoading.value = false
 }
+
+async function fetchProducts(vendorId?: string) {
+  const vid = vendorId || vendor.value?.id
+  if (!vid) return
+
+  const sort = sortMap[sortBy.value] || sortMap.newest
+  const productsRes = await $fetch<any>(config.public.graphqlUrl as string, {
+    method: 'POST',
+    body: {
+      query: PRODUCTS_QUERY,
+      variables: { vendorId: vid, first: 20, sortBy: sort.sortBy, sortOrder: sort.sortOrder },
+    },
+  })
+
+  if (productsRes.data?.products?.edges) {
+    products.value = productsRes.data.products.edges.map((e: any) => {
+      const p = e.node
+      return {
+        id: p.id,
+        slug: p.slug,
+        name: p.name,
+        price: p.price,
+        compareAtPrice: p.compareAtPrice,
+        rating: p.rating,
+        reviewCount: p.reviewCount,
+        imageUrl: p.images?.[0] || `https://picsum.photos/seed/${p.slug}/400/400`,
+        vendor: { name: p.vendorName, slug: vendor.value?.slug || '' },
+      }
+    })
+  }
+}
+
+watch(sortBy, () => fetchProducts())
 
 function formatDate(d: string) {
   return new Date(d).toLocaleDateString('en-US', { year: 'numeric', month: 'long' })
@@ -96,37 +129,24 @@ onMounted(() => {
     <div v-else-if="vendor">
       <!-- Banner -->
       <div class="relative h-64 md:h-80 overflow-hidden">
-        <img
-          :src="vendor.bannerUrl"
-          :alt="vendor.name"
-          class="w-full h-full object-cover"
-        >
+        <img :src="vendor.bannerUrl" :alt="vendor.name" class="w-full h-full object-cover">
         <div class="absolute inset-0 bg-gradient-to-t from-black/60 via-black/20 to-transparent" />
       </div>
 
       <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <!-- Store header -->
         <div class="flex flex-col md:flex-row items-start md:items-end gap-6 -mt-16 relative z-10 pb-8 border-b border-gray-200 dark:border-gray-800">
-          <img
-            :src="vendor.logoUrl"
-            :alt="vendor.name"
-            class="w-28 h-28 rounded-2xl border-4 border-white dark:border-gray-950 object-cover shadow-lg"
-          >
+          <img :src="vendor.logoUrl" :alt="vendor.name" class="w-28 h-28 rounded-2xl border-4 border-white dark:border-gray-950 object-cover shadow-lg">
           <div class="flex-1">
             <h1 class="text-3xl font-bold text-gray-900 dark:text-white mb-1">{{ vendor.name }}</h1>
-            <p class="text-gray-600 dark:text-gray-400 mb-3">{{ vendor.tagline }}</p>
             <div class="flex flex-wrap items-center gap-4 text-sm text-gray-500">
               <span class="flex items-center gap-1">
                 <UIcon name="i-heroicons-star-solid" class="w-4 h-4 text-amber-400" />
-                {{ vendor.rating }} ({{ vendor.totalReviews }} reviews)
+                {{ vendor.rating.toFixed(1) }}
               </span>
               <span class="flex items-center gap-1">
                 <UIcon name="i-heroicons-shopping-bag" class="w-4 h-4" />
                 {{ vendor.totalSales.toLocaleString() }} sales
-              </span>
-              <span class="flex items-center gap-1">
-                <UIcon name="i-heroicons-map-pin" class="w-4 h-4" />
-                {{ vendor.location }}
               </span>
               <span class="flex items-center gap-1">
                 <UIcon name="i-heroicons-calendar" class="w-4 h-4" />
@@ -140,7 +160,7 @@ onMounted(() => {
         <!-- Store info -->
         <div class="grid grid-cols-2 md:grid-cols-4 gap-4 py-8">
           <div class="text-center p-4 rounded-xl bg-gray-50 dark:bg-gray-900">
-            <div class="text-2xl font-bold text-gray-900 dark:text-white">{{ vendor.totalProducts }}</div>
+            <div class="text-2xl font-bold text-gray-900 dark:text-white">{{ products.length }}</div>
             <div class="text-sm text-gray-500">Products</div>
           </div>
           <div class="text-center p-4 rounded-xl bg-gray-50 dark:bg-gray-900">
@@ -150,18 +170,18 @@ onMounted(() => {
           <div class="text-center p-4 rounded-xl bg-gray-50 dark:bg-gray-900">
             <div class="text-2xl font-bold text-gray-900 dark:text-white flex items-center justify-center gap-1">
               <UIcon name="i-heroicons-star-solid" class="w-5 h-5 text-amber-400" />
-              {{ vendor.rating }}
+              {{ vendor.rating.toFixed(1) }}
             </div>
             <div class="text-sm text-gray-500">Average Rating</div>
           </div>
           <div class="text-center p-4 rounded-xl bg-gray-50 dark:bg-gray-900">
-            <div class="text-2xl font-bold text-gray-900 dark:text-white">{{ vendor.responseTime }}</div>
-            <div class="text-sm text-gray-500">Response Time</div>
+            <div class="text-2xl font-bold text-gray-900 dark:text-white">${{ Math.round(vendor.totalRevenue).toLocaleString() }}</div>
+            <div class="text-sm text-gray-500">Total Revenue</div>
           </div>
         </div>
 
         <!-- About -->
-        <div class="py-6 border-t border-gray-200 dark:border-gray-800">
+        <div v-if="vendor.description" class="py-6 border-t border-gray-200 dark:border-gray-800">
           <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-3">About {{ vendor.name }}</h2>
           <p class="text-gray-600 dark:text-gray-400 max-w-3xl">{{ vendor.description }}</p>
         </div>
@@ -169,7 +189,7 @@ onMounted(() => {
         <!-- Products header -->
         <div class="flex items-center justify-between py-6 border-t border-gray-200 dark:border-gray-800">
           <h2 class="text-2xl font-bold text-gray-900 dark:text-white">
-            Products ({{ vendor.totalProducts }})
+            Products ({{ products.length }})
           </h2>
           <div class="flex items-center gap-2">
             <span class="text-sm text-gray-500">Sort:</span>

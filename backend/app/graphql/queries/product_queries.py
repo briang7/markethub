@@ -75,7 +75,16 @@ class ProductQueries:
         query: dict = {"status": ProductStatus.PUBLISHED.value}
 
         if category_id:
-            query["category_id"] = ObjectId(str(category_id))
+            # Include child categories so filtering by a parent works
+            cat_oid = ObjectId(str(category_id))
+            children = await Category.find(
+                Category.parent_id == cat_oid
+            ).to_list()
+            if children:
+                cat_ids = [cat_oid] + [c.id for c in children]
+                query["category_id"] = {"$in": cat_ids}
+            else:
+                query["category_id"] = cat_oid
         if vendor_id:
             query["vendor.$id"] = ObjectId(str(vendor_id))
         if min_price is not None:

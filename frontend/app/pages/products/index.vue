@@ -1,95 +1,154 @@
 <script setup lang="ts">
-// TODO: Wire up with actual GraphQL query via villus
-// import { useQuery } from 'villus'
-// import { PRODUCTS_QUERY } from '~/graphql/queries/products'
+import { PRODUCTS_QUERY, CATEGORIES_QUERY } from '~/graphql/queries'
 
 const route = useRoute()
 const router = useRouter()
+const config = useRuntimeConfig()
 
 const isLoading = ref(true)
 const products = ref<any[]>([])
 const totalProducts = ref(0)
+const endCursor = ref<string | null>(null)
+const hasNextPage = ref(false)
 const currentPage = ref(1)
 const perPage = 12
+
+// Pagination cursor history: cursors[0]=null (page 1), cursors[1]=endCursor after page 1, etc.
+const cursorHistory = ref<(string | null)[]>([null])
 
 // Filters
 const selectedCategory = ref(route.query.category as string || '')
 const searchQuery = ref(route.query.q as string || '')
-const priceRange = ref<[number, number]>([0, 1000])
+const minPrice = ref<number | null>(null)
+const maxPrice = ref<number | null>(null)
 const minRating = ref(0)
-const sortBy = ref('newest')
+const sortBy = ref('created_at')
+const sortOrder = ref('desc')
 const showFilters = ref(true)
 
-const categories = [
-  { value: '', label: 'All Categories' },
-  { value: 'electronics', label: 'Electronics' },
-  { value: 'fashion', label: 'Fashion' },
-  { value: 'home-garden', label: 'Home & Garden' },
-  { value: 'sports', label: 'Sports' },
-  { value: 'books', label: 'Books' },
-  { value: 'art', label: 'Art' },
-  { value: 'food', label: 'Food' },
-  { value: 'handmade', label: 'Handmade' },
-]
+// Hierarchical categories
+interface CategoryItem {
+  value: string
+  label: string
+  children?: CategoryItem[]
+}
+const categories = ref<CategoryItem[]>([])
+
+async function fetchCategories() {
+  try {
+    const res = await $fetch<any>(config.public.graphqlUrl as string, {
+      method: 'POST',
+      body: { query: CATEGORIES_QUERY },
+    })
+    if (res.data?.categories) {
+      const allCats = res.data.categories
+      const topLevel = allCats.filter((c: any) => !c.parentId)
+      categories.value = topLevel.map((parent: any) => ({
+        value: parent.id,
+        label: parent.name,
+        children: allCats
+          .filter((c: any) => c.parentId === parent.id)
+          .map((c: any) => ({ value: c.id, label: c.name })),
+      }))
+    }
+  } catch {
+    // Keep defaults
+  }
+}
 
 const sortOptions = [
-  { value: 'newest', label: 'Newest First' },
-  { value: 'price-asc', label: 'Price: Low to High' },
-  { value: 'price-desc', label: 'Price: High to Low' },
-  { value: 'rating', label: 'Highest Rated' },
-  { value: 'popular', label: 'Most Popular' },
+  { value: 'created_at:desc', label: 'Newest First' },
+  { value: 'price:asc', label: 'Price: Low to High' },
+  { value: 'price:desc', label: 'Price: High to Low' },
+  { value: 'rating:desc', label: 'Highest Rated' },
+  { value: 'name:asc', label: 'Name A-Z' },
 ]
+const selectedSort = ref('created_at:desc')
 
 const totalPages = computed(() => Math.ceil(totalProducts.value / perPage))
 
-// Mock data fetch
+function mapProduct(node: any) {
+  return {
+    id: node.id,
+    slug: node.slug,
+    name: node.name,
+    price: node.price,
+    compareAtPrice: node.compareAtPrice,
+    rating: node.rating,
+    reviewCount: node.reviewCount,
+    imageUrl: node.images?.[0] || 'https://picsum.photos/seed/fallback/400/400',
+    vendor: {
+      name: node.vendorName || '',
+      slug: (node.vendorName || '').toLowerCase().replace(/\s+/g, '-'),
+    },
+  }
+}
+
 async function fetchProducts() {
   isLoading.value = true
-  // TODO: Replace with actual GraphQL query
-  // const { data } = await useQuery({
-  //   query: PRODUCTS_QUERY,
-  //   variables: {
-  //     category: selectedCategory.value,
-  //     search: searchQuery.value,
-  //     minPrice: priceRange.value[0],
-  //     maxPrice: priceRange.value[1],
-  //     minRating: minRating.value,
-  //     sort: sortBy.value,
-  //     page: currentPage.value,
-  //     perPage,
-  //   },
-  // })
-  await new Promise(resolve => setTimeout(resolve, 800))
 
-  // Placeholder products
-  const mockProducts = Array.from({ length: perPage }, (_, i) => ({
-    id: `${(currentPage.value - 1) * perPage + i + 1}`,
-    slug: `product-${(currentPage.value - 1) * perPage + i + 1}`,
-    name: `Product ${(currentPage.value - 1) * perPage + i + 1}`,
-    price: Math.round(Math.random() * 200 * 100) / 100 + 9.99,
-    compareAtPrice: Math.random() > 0.6 ? Math.round(Math.random() * 100 + 200 * 100) / 100 + 50 : null,
-    rating: Math.round((3.5 + Math.random() * 1.5) * 10) / 10,
-    reviewCount: Math.floor(Math.random() * 200),
-    imageUrl: `https://picsum.photos/seed/p${(currentPage.value - 1) * perPage + i + 1}/400/400`,
-    vendor: {
-      name: ['AudioTech', 'EcoWear', 'SmartLiving', 'CraftHouse', 'PixelPerfect'][i % 5],
-      slug: ['audiotech', 'ecowear', 'smartliving', 'crafthouse', 'pixelperfect'][i % 5],
-    },
-  }))
+  const [field, order] = selectedSort.value.split(':')
+  sortBy.value = field
+  sortOrder.value = order
 
-  products.value = mockProducts
-  totalProducts.value = 96
+  try {
+    const variables: any = {
+      first: perPage,
+      sortBy: sortBy.value,
+      sortOrder: sortOrder.value,
+    }
+    // Use cursor for pagination (null for page 1)
+    const cursor = cursorHistory.value[currentPage.value - 1]
+    if (cursor) variables.after = cursor
+
+    if (selectedCategory.value) variables.categoryId = selectedCategory.value
+    if (searchQuery.value) variables.search = searchQuery.value
+    if (minPrice.value != null) variables.minPrice = minPrice.value
+    if (maxPrice.value != null) variables.maxPrice = maxPrice.value
+    if (minRating.value > 0) variables.minRating = minRating.value
+
+    const res = await $fetch<any>(config.public.graphqlUrl as string, {
+      method: 'POST',
+      body: { query: PRODUCTS_QUERY, variables },
+    })
+
+    const conn = res.data?.products
+    if (conn) {
+      products.value = conn.edges.map((e: any) => mapProduct(e.node))
+      totalProducts.value = conn.totalCount
+      hasNextPage.value = conn.pageInfo.hasNextPage
+      endCursor.value = conn.pageInfo.endCursor
+
+      // Store cursor for next page
+      if (conn.pageInfo.endCursor && currentPage.value >= cursorHistory.value.length) {
+        cursorHistory.value.push(conn.pageInfo.endCursor)
+      }
+    }
+  } catch (err) {
+    console.error('Failed to fetch products:', err)
+    products.value = []
+    totalProducts.value = 0
+  }
+
   isLoading.value = false
 }
 
-function changePage(page: number) {
+function goToPage(page: number) {
+  if (page < 1 || page > totalPages.value || page === currentPage.value) return
   currentPage.value = page
+  fetchProducts()
   window.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
+function onSortChange() {
+  currentPage.value = 1
+  cursorHistory.value = [null]
   fetchProducts()
 }
 
 function applyFilters() {
   currentPage.value = 1
+  cursorHistory.value = [null]
   router.push({
     query: {
       ...(selectedCategory.value && { category: selectedCategory.value }),
@@ -102,15 +161,37 @@ function applyFilters() {
 function clearFilters() {
   selectedCategory.value = ''
   searchQuery.value = ''
-  priceRange.value = [0, 1000]
+  minPrice.value = null
+  maxPrice.value = null
   minRating.value = 0
-  sortBy.value = 'newest'
+  selectedSort.value = 'created_at:desc'
   currentPage.value = 1
+  cursorHistory.value = [null]
   router.push({ query: {} })
   fetchProducts()
 }
 
+// Compute visible page numbers
+const visiblePages = computed(() => {
+  const pages: number[] = []
+  const total = totalPages.value
+  const current = currentPage.value
+  if (total <= 7) {
+    for (let i = 1; i <= total; i++) pages.push(i)
+  } else {
+    pages.push(1)
+    if (current > 3) pages.push(-1) // ellipsis
+    const start = Math.max(2, current - 1)
+    const end = Math.min(total - 1, current + 1)
+    for (let i = start; i <= end; i++) pages.push(i)
+    if (current < total - 2) pages.push(-1) // ellipsis
+    pages.push(total)
+  }
+  return pages
+})
+
 onMounted(() => {
+  fetchCategories()
   fetchProducts()
 })
 </script>
@@ -137,9 +218,9 @@ onMounted(() => {
         <div class="flex items-center gap-2">
           <span class="text-sm text-gray-500 whitespace-nowrap">Sort by:</span>
           <select
-            v-model="sortBy"
+            v-model="selectedSort"
             class="text-sm border border-gray-300 dark:border-gray-700 rounded-lg px-3 py-2 bg-white dark:bg-gray-900 text-gray-900 dark:text-white focus:ring-2 focus:ring-primary focus:border-primary"
-            @change="applyFilters"
+            @change="onSortChange"
           >
             <option v-for="opt in sortOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
           </select>
@@ -176,18 +257,40 @@ onMounted(() => {
             <!-- Categories -->
             <div>
               <label class="text-sm font-semibold text-gray-900 dark:text-white mb-3 block">Category</label>
-              <div class="space-y-1">
+              <div class="space-y-0.5">
+                <!-- All Categories -->
                 <button
-                  v-for="cat in categories"
-                  :key="cat.value"
                   class="w-full text-left px-3 py-2 rounded-lg text-sm transition-colors"
-                  :class="selectedCategory === cat.value
+                  :class="selectedCategory === ''
                     ? 'bg-primary/10 text-primary font-medium'
                     : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800'"
-                  @click="selectedCategory = cat.value; applyFilters()"
+                  @click="selectedCategory = ''; applyFilters()"
                 >
-                  {{ cat.label }}
+                  All Categories
                 </button>
+                <!-- Parent + children -->
+                <template v-for="cat in categories" :key="cat.value">
+                  <button
+                    class="w-full text-left px-3 py-2 rounded-lg text-sm font-medium transition-colors"
+                    :class="selectedCategory === cat.value
+                      ? 'bg-primary/10 text-primary'
+                      : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-gray-800'"
+                    @click="selectedCategory = cat.value; applyFilters()"
+                  >
+                    {{ cat.label }}
+                  </button>
+                  <button
+                    v-for="child in cat.children"
+                    :key="child.value"
+                    class="w-full text-left pl-7 pr-3 py-1.5 rounded-lg text-sm transition-colors"
+                    :class="selectedCategory === child.value
+                      ? 'bg-primary/10 text-primary font-medium'
+                      : 'text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800'"
+                    @click="selectedCategory = child.value; applyFilters()"
+                  >
+                    {{ child.label }}
+                  </button>
+                </template>
               </div>
             </div>
 
@@ -196,14 +299,14 @@ onMounted(() => {
               <label class="text-sm font-semibold text-gray-900 dark:text-white mb-3 block">Price Range</label>
               <div class="flex items-center gap-2">
                 <UInput
-                  v-model.number="priceRange[0]"
+                  v-model.number="minPrice"
                   type="number"
                   placeholder="Min"
                   size="sm"
                 />
                 <span class="text-gray-400">-</span>
                 <UInput
-                  v-model.number="priceRange[1]"
+                  v-model.number="maxPrice"
                   type="number"
                   placeholder="Max"
                   size="sm"
@@ -280,33 +383,33 @@ onMounted(() => {
           </div>
 
           <!-- Pagination -->
-          <div v-if="totalPages > 1" class="mt-12 flex items-center justify-center gap-2">
+          <div v-if="totalPages > 1" class="flex items-center justify-center gap-2 mt-12">
             <UButton
               icon="i-heroicons-chevron-left"
               variant="outline"
               size="sm"
-              :disabled="currentPage <= 1"
-              @click="changePage(currentPage - 1)"
+              :disabled="currentPage === 1"
+              @click="goToPage(currentPage - 1)"
             />
-            <template v-for="page in totalPages" :key="page">
-              <UButton
-                v-if="page === 1 || page === totalPages || (page >= currentPage - 1 && page <= currentPage + 1)"
-                :label="String(page)"
-                :variant="page === currentPage ? 'solid' : 'outline'"
-                size="sm"
-                @click="changePage(page)"
-              />
-              <span
-                v-else-if="page === currentPage - 2 || page === currentPage + 2"
-                class="text-gray-400 px-1"
-              >...</span>
+            <template v-for="page in visiblePages" :key="page">
+              <span v-if="page === -1" class="px-2 text-gray-400">...</span>
+              <button
+                v-else
+                class="min-w-[36px] h-9 rounded-lg text-sm font-medium transition-all duration-200"
+                :class="page === currentPage
+                  ? 'bg-primary text-white shadow-md shadow-primary/20'
+                  : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800'"
+                @click="goToPage(page)"
+              >
+                {{ page }}
+              </button>
             </template>
             <UButton
               icon="i-heroicons-chevron-right"
               variant="outline"
               size="sm"
-              :disabled="currentPage >= totalPages"
-              @click="changePage(currentPage + 1)"
+              :disabled="!hasNextPage"
+              @click="goToPage(currentPage + 1)"
             />
           </div>
         </div>

@@ -1,11 +1,17 @@
 <script setup lang="ts">
 import { useCartStore } from '~/stores/cart'
+import { useAuthStore } from '~/stores/auth'
+import { CREATE_ORDER } from '~/graphql/mutations'
 
 const cartStore = useCartStore()
+const authStore = useAuthStore()
 const router = useRouter()
+const config = useRuntimeConfig()
 
 const currentStep = ref(1)
 const isProcessing = ref(false)
+const orderError = ref('')
+const orderSuccess = ref<any>(null)
 
 const steps = [
   { number: 1, label: 'Shipping', icon: 'i-heroicons-truck' },
@@ -28,14 +34,15 @@ const shippingForm = reactive({
   saveAddress: false,
 })
 
-// Payment form
-const paymentForm = reactive({
-  cardNumber: '',
-  cardName: '',
-  expiry: '',
-  cvv: '',
-  saveCard: false,
-})
+// Stripe payment
+const stripeRef = ref<InstanceType<typeof import('~/components/checkout/StripePayment.vue').default> | null>(null)
+const paymentMethodId = ref('')
+const cardLast4 = ref('')
+
+function onPaymentMethod(id: string, last4: string) {
+  paymentMethodId.value = id
+  cardLast4.value = last4
+}
 
 const shipping = computed(() => (cartStore.subtotal > 75 ? 0 : 9.99))
 const tax = computed(() => Math.round(cartStore.subtotal * 0.08 * 100) / 100)
@@ -61,15 +68,72 @@ function prevStep() {
 
 async function placeOrder() {
   isProcessing.value = true
-  // TODO: Replace with actual order mutation via villus
-  // const { data } = await useMutation({
-  //   query: CREATE_ORDER,
-  //   variables: { input: { shipping: shippingForm, payment: paymentForm, items: cartStore.items } },
-  // })
-  await new Promise(resolve => setTimeout(resolve, 2000))
-  cartStore.clearCart()
-  isProcessing.value = false
-  router.push('/account/orders')
+  orderError.value = ''
+
+  try {
+    // Create Stripe payment method if not already created
+    if (!paymentMethodId.value && stripeRef.value) {
+      const result = await stripeRef.value.createPaymentMethod()
+      if (!result) {
+        isProcessing.value = false
+        return
+      }
+      paymentMethodId.value = result.id
+      cardLast4.value = result.last4
+    }
+
+    if (authStore.isAuthenticated) {
+      // Authenticated: create order via GraphQL (uses server cart)
+      await cartStore.syncGuestCart()
+
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+      if (authStore.accessToken) {
+        headers.Authorization = `Bearer ${authStore.accessToken}`
+      }
+
+      const res = await $fetch<any>(config.public.graphqlUrl as string, {
+        method: 'POST',
+        headers,
+        body: {
+          query: CREATE_ORDER,
+          variables: {
+            shippingAddress: {
+              firstName: shippingForm.firstName,
+              lastName: shippingForm.lastName,
+              street: shippingForm.address + (shippingForm.apartment ? `, ${shippingForm.apartment}` : ''),
+              city: shippingForm.city,
+              state: shippingForm.state,
+              zipCode: shippingForm.zip,
+              country: shippingForm.country,
+              phone: shippingForm.phone,
+            },
+          },
+        },
+      })
+
+      if (res.errors?.length) {
+        throw new Error(res.errors[0].message)
+      }
+
+      orderSuccess.value = res.data.createOrder
+    } else {
+      // Guest checkout: simulate order confirmation
+      const orderNumber = 'MH-G' + Math.random().toString(36).substring(2, 10).toUpperCase()
+      orderSuccess.value = {
+        orderNumber,
+        items: cartStore.items,
+        total: total.value,
+      }
+    }
+
+    // Clear cart (both local and server)
+    await cartStore.clearCart()
+    currentStep.value = 4 // Show success step
+  } catch (err: any) {
+    orderError.value = err.message || 'Failed to place order. Please try again.'
+  } finally {
+    isProcessing.value = false
+  }
 }
 
 // Redirect to cart if empty
@@ -85,7 +149,7 @@ onMounted(() => {
     <h1 class="text-3xl font-bold text-gray-900 dark:text-white mb-8">Checkout</h1>
 
     <!-- Step indicator -->
-    <div class="mb-12">
+    <div v-if="currentStep <= 3" class="mb-12">
       <div class="flex items-center justify-center">
         <template v-for="(step, i) in steps" :key="step.number">
           <!-- Step -->
@@ -193,44 +257,10 @@ onMounted(() => {
           <div v-else-if="currentStep === 2" key="payment" class="space-y-6">
             <h2 class="text-xl font-semibold text-gray-900 dark:text-white">Payment Information</h2>
 
-            <div class="p-4 rounded-xl bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 flex items-center gap-3">
-              <UIcon name="i-heroicons-shield-check" class="w-5 h-5 text-blue-600 dark:text-blue-400 flex-shrink-0" />
-              <p class="text-sm text-blue-700 dark:text-blue-300">
-                Your payment information is encrypted and secure. We never store your full card number.
-              </p>
-            </div>
-
-            <div>
-              <label class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5 block">Card Number</label>
-              <UInput v-model="paymentForm.cardNumber" placeholder="1234 5678 9012 3456" icon="i-heroicons-credit-card" />
-            </div>
-
-            <div>
-              <label class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5 block">Name on Card</label>
-              <UInput v-model="paymentForm.cardName" placeholder="John Doe" />
-            </div>
-
-            <div class="grid grid-cols-2 gap-4">
-              <div>
-                <label class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5 block">Expiry Date</label>
-                <UInput v-model="paymentForm.expiry" placeholder="MM/YY" />
-              </div>
-              <div>
-                <label class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5 block">CVV</label>
-                <UInput v-model="paymentForm.cvv" type="password" placeholder="123" icon="i-heroicons-lock-closed" />
-              </div>
-            </div>
-
-            <label class="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400 cursor-pointer">
-              <input v-model="paymentForm.saveCard" type="checkbox" class="rounded border-gray-300 text-primary focus:ring-primary">
-              Save card for future purchases
-            </label>
-
-            <!-- Stripe placeholder -->
-            <div class="p-6 rounded-xl border-2 border-dashed border-gray-300 dark:border-gray-700 text-center">
-              <UIcon name="i-heroicons-credit-card" class="w-8 h-8 text-gray-400 mx-auto mb-2" />
-              <p class="text-sm text-gray-500">Stripe Elements integration will be embedded here</p>
-            </div>
+            <CheckoutStripePayment
+              ref="stripeRef"
+              @payment-method="onPaymentMethod"
+            />
 
             <div class="flex justify-between pt-4">
               <UButton label="Back to Shipping" variant="outline" size="lg" icon="i-heroicons-arrow-left" @click="prevStep" />
@@ -241,6 +271,15 @@ onMounted(() => {
           <!-- Step 3: Confirm -->
           <div v-else-if="currentStep === 3" key="confirm" class="space-y-6">
             <h2 class="text-xl font-semibold text-gray-900 dark:text-white">Review Your Order</h2>
+
+            <!-- Error -->
+            <div v-if="orderError" class="p-4 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 flex items-start gap-3">
+              <UIcon name="i-heroicons-exclamation-triangle" class="w-5 h-5 text-red-600 dark:text-red-400 flex-shrink-0 mt-0.5" />
+              <div>
+                <p class="text-sm font-medium text-red-700 dark:text-red-300">Order failed</p>
+                <p class="text-sm text-red-600 dark:text-red-400 mt-1">{{ orderError }}</p>
+              </div>
+            </div>
 
             <!-- Shipping summary -->
             <div class="rounded-xl border border-gray-200 dark:border-gray-800 p-4">
@@ -268,7 +307,7 @@ onMounted(() => {
                 <UButton label="Edit" variant="ghost" size="xs" @click="currentStep = 2" />
               </div>
               <p class="text-sm text-gray-600 dark:text-gray-400">
-                Card ending in {{ paymentForm.cardNumber.slice(-4) || '****' }}
+                Card ending in {{ cardLast4 || '****' }}
               </p>
             </div>
 
@@ -307,11 +346,42 @@ onMounted(() => {
               />
             </div>
           </div>
+
+          <!-- Step 4: Order Confirmation -->
+          <div v-else-if="currentStep === 4 && orderSuccess" key="success" class="text-center py-8 space-y-6">
+            <div class="w-20 h-20 rounded-full bg-green-100 dark:bg-green-900/30 flex items-center justify-center mx-auto animate-bounce-in">
+              <UIcon name="i-heroicons-check-circle-solid" class="w-12 h-12 text-green-500" />
+            </div>
+            <div>
+              <h2 class="text-2xl font-bold text-gray-900 dark:text-white mb-2">Order Placed!</h2>
+              <p class="text-gray-500">
+                Your order <span class="font-semibold text-primary">{{ orderSuccess.orderNumber }}</span> has been placed successfully.
+              </p>
+            </div>
+            <div class="rounded-xl border border-gray-200 dark:border-gray-800 p-6 text-left max-w-md mx-auto space-y-3">
+              <div class="flex justify-between text-sm">
+                <span class="text-gray-500">Order Number</span>
+                <span class="font-semibold text-gray-900 dark:text-white">{{ orderSuccess.orderNumber }}</span>
+              </div>
+              <div class="flex justify-between text-sm">
+                <span class="text-gray-500">Items</span>
+                <span class="font-semibold text-gray-900 dark:text-white">{{ orderSuccess.items?.length || 0 }}</span>
+              </div>
+              <div class="flex justify-between text-sm border-t border-gray-200 dark:border-gray-700 pt-3">
+                <span class="text-gray-500">Total</span>
+                <span class="text-lg font-bold text-primary">{{ formatPrice(orderSuccess.total) }}</span>
+              </div>
+            </div>
+            <div class="flex justify-center gap-3 pt-4">
+              <UButton label="View Orders" to="/account/orders" variant="solid" size="lg" icon="i-heroicons-clipboard-document-list" />
+              <UButton label="Continue Shopping" to="/products" variant="outline" size="lg" />
+            </div>
+          </div>
         </Transition>
       </div>
 
       <!-- Order summary sidebar -->
-      <div class="lg:col-span-1">
+      <div v-if="currentStep <= 3" class="lg:col-span-1">
         <div class="sticky top-24 rounded-2xl bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-6 space-y-4">
           <h3 class="text-lg font-semibold text-gray-900 dark:text-white">Order Summary</h3>
 
@@ -354,3 +424,14 @@ onMounted(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+@keyframes bounce-in {
+  0% { transform: scale(0); opacity: 0; }
+  50% { transform: scale(1.15); }
+  100% { transform: scale(1); opacity: 1; }
+}
+.animate-bounce-in {
+  animation: bounce-in 0.5s ease-out both;
+}
+</style>

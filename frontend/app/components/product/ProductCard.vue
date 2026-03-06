@@ -32,7 +32,12 @@ function toggleWishlist() {
 async function quickAddToCart() {
   isAdding.value = true
   try {
-    await cartStore.addToCart(props.product.id, 1)
+    await cartStore.addToCart(props.product.id, 1, '', {
+      name: props.product.name,
+      image: props.product.imageUrl,
+      price: props.product.price,
+      stock: 99,
+    })
   } catch {
     // Silently handle - error is in store
   }

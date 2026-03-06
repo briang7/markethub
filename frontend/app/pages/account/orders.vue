@@ -1,114 +1,79 @@
 <script setup lang="ts">
-// TODO: Wire up with actual GraphQL query via villus
-// import { useQuery } from 'villus'
-// import { MY_ORDERS_QUERY } from '~/graphql/queries/orders'
+import { MY_ORDERS_QUERY } from '~/graphql/queries'
+import { useAuthStore } from '~/stores/auth'
 
+const config = useRuntimeConfig()
+const authStore = useAuthStore()
 const isLoading = ref(true)
 const expandedOrder = ref<string | null>(null)
 
 interface OrderItem {
-  id: string
-  name: string
+  productId: string
+  productName: string
+  productImage: string
+  variantName: string
   quantity: number
   price: number
-  imageUrl: string
+  total: number
 }
 
 interface Order {
   id: string
   orderNumber: string
-  date: string
-  status: 'pending' | 'processing' | 'shipped' | 'delivered' | 'cancelled'
-  total: number
-  itemCount: number
   items: OrderItem[]
-  trackingNumber?: string
-  shippingAddress: string
+  subtotal: number
+  shippingCost: number
+  tax: number
+  total: number
+  status: string
+  shippingAddress: {
+    firstName: string
+    lastName: string
+    street: string
+    city: string
+    state: string
+    zipCode: string
+    country: string
+    phone: string
+  } | null
+  trackingNumber: string
+  createdAt: string
 }
 
 const orders = ref<Order[]>([])
 
 const statusConfig: Record<string, { color: string; icon: string }> = {
   pending: { color: 'warning', icon: 'i-heroicons-clock' },
+  paid: { color: 'info', icon: 'i-heroicons-check' },
   processing: { color: 'info', icon: 'i-heroicons-arrow-path' },
   shipped: { color: 'primary', icon: 'i-heroicons-truck' },
   delivered: { color: 'success', icon: 'i-heroicons-check-circle' },
   cancelled: { color: 'error', icon: 'i-heroicons-x-circle' },
+  refunded: { color: 'gray', icon: 'i-heroicons-receipt-refund' },
 }
 
 async function fetchOrders() {
   isLoading.value = true
-  // TODO: Replace with actual GraphQL query
-  await new Promise(resolve => setTimeout(resolve, 800))
+  try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+    if (authStore.accessToken) {
+      headers.Authorization = `Bearer ${authStore.accessToken}`
+    }
 
-  orders.value = [
-    {
-      id: 'o1',
-      orderNumber: 'MH-2026-001',
-      date: '2026-02-28',
-      status: 'shipped',
-      total: 249.98,
-      itemCount: 2,
-      trackingNumber: '1Z999AA10123456784',
-      shippingAddress: '123 Main St, New York, NY 10001',
-      items: [
-        { id: 'oi1', name: 'Wireless Headphones Pro', quantity: 1, price: 199.99, imageUrl: 'https://picsum.photos/seed/oi1/100/100' },
-        { id: 'oi2', name: 'USB-C Cable Pack', quantity: 1, price: 49.99, imageUrl: 'https://picsum.photos/seed/oi2/100/100' },
-      ],
-    },
-    {
-      id: 'o2',
-      orderNumber: 'MH-2026-002',
-      date: '2026-02-20',
-      status: 'delivered',
-      total: 89.99,
-      itemCount: 1,
-      shippingAddress: '123 Main St, New York, NY 10001',
-      items: [
-        { id: 'oi3', name: 'Organic Cotton T-Shirt', quantity: 2, price: 34.99, imageUrl: 'https://picsum.photos/seed/oi3/100/100' },
-      ],
-    },
-    {
-      id: 'o3',
-      orderNumber: 'MH-2026-003',
-      date: '2026-02-10',
-      status: 'processing',
-      total: 149.99,
-      itemCount: 1,
-      shippingAddress: '456 Oak Ave, San Francisco, CA 94102',
-      items: [
-        { id: 'oi4', name: 'Smart Home Hub', quantity: 1, price: 149.99, imageUrl: 'https://picsum.photos/seed/oi4/100/100' },
-      ],
-    },
-    {
-      id: 'o4',
-      orderNumber: 'MH-2026-004',
-      date: '2026-01-15',
-      status: 'cancelled',
-      total: 59.99,
-      itemCount: 1,
-      shippingAddress: '123 Main St, New York, NY 10001',
-      items: [
-        { id: 'oi5', name: 'Leather Wallet', quantity: 1, price: 59.99, imageUrl: 'https://picsum.photos/seed/oi5/100/100' },
-      ],
-    },
-    {
-      id: 'o5',
-      orderNumber: 'MH-2025-042',
-      date: '2025-12-20',
-      status: 'delivered',
-      total: 324.97,
-      itemCount: 3,
-      shippingAddress: '123 Main St, New York, NY 10001',
-      items: [
-        { id: 'oi6', name: 'Bluetooth Speaker', quantity: 1, price: 79.99, imageUrl: 'https://picsum.photos/seed/oi6/100/100' },
-        { id: 'oi7', name: 'Phone Case', quantity: 2, price: 24.99, imageUrl: 'https://picsum.photos/seed/oi7/100/100' },
-        { id: 'oi8', name: 'Desk Lamp', quantity: 1, price: 195.00, imageUrl: 'https://picsum.photos/seed/oi8/100/100' },
-      ],
-    },
-  ]
+    const res = await $fetch<any>(config.public.graphqlUrl as string, {
+      method: 'POST',
+      headers,
+      body: { query: MY_ORDERS_QUERY },
+    })
 
-  isLoading.value = false
+    if (res.data?.myOrders) {
+      orders.value = res.data.myOrders
+    }
+  } catch {
+    // Handle error silently
+  } finally {
+    isLoading.value = false
+  }
 }
 
 function toggleOrder(orderId: string) {
@@ -121,6 +86,11 @@ function formatPrice(val: number) {
 
 function formatDate(d: string) {
   return new Date(d).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
+}
+
+function formatAddress(addr: Order['shippingAddress']) {
+  if (!addr) return 'N/A'
+  return `${addr.street}, ${addr.city}, ${addr.state} ${addr.zipCode}`
 }
 
 onMounted(() => {
@@ -186,9 +156,9 @@ onMounted(() => {
           <div class="flex -space-x-2 flex-shrink-0">
             <img
               v-for="item in order.items.slice(0, 3)"
-              :key="item.id"
-              :src="item.imageUrl"
-              :alt="item.name"
+              :key="item.productId"
+              :src="item.productImage || `https://picsum.photos/seed/${item.productId}/100/100`"
+              :alt="item.productName"
               class="w-10 h-10 rounded-lg border-2 border-white dark:border-gray-900 object-cover"
             >
             <div
@@ -213,7 +183,7 @@ onMounted(() => {
               </UBadge>
             </div>
             <p class="text-sm text-gray-500">
-              {{ formatDate(order.date) }} &middot; {{ order.itemCount }} item(s)
+              {{ formatDate(order.createdAt) }} &middot; {{ order.items.length }} item(s)
             </p>
           </div>
 
@@ -244,16 +214,16 @@ onMounted(() => {
                 <h4 class="text-sm font-semibold text-gray-900 dark:text-white">Items</h4>
                 <div
                   v-for="item in order.items"
-                  :key="item.id"
+                  :key="item.productId"
                   class="flex items-center gap-3 p-3 rounded-xl bg-gray-50 dark:bg-gray-900"
                 >
-                  <img :src="item.imageUrl" :alt="item.name" class="w-14 h-14 rounded-lg object-cover">
+                  <img :src="item.productImage || `https://picsum.photos/seed/${item.productId}/100/100`" :alt="item.productName" class="w-14 h-14 rounded-lg object-cover">
                   <div class="flex-1 min-w-0">
-                    <p class="font-medium text-gray-900 dark:text-white text-sm">{{ item.name }}</p>
-                    <p class="text-xs text-gray-500">Qty: {{ item.quantity }}</p>
+                    <p class="font-medium text-gray-900 dark:text-white text-sm">{{ item.productName }}</p>
+                    <p class="text-xs text-gray-500">Qty: {{ item.quantity }}{{ item.variantName ? ` - ${item.variantName}` : '' }}</p>
                   </div>
                   <span class="font-semibold text-gray-900 dark:text-white text-sm">
-                    {{ formatPrice(item.price * item.quantity) }}
+                    {{ formatPrice(item.total) }}
                   </span>
                 </div>
               </div>
@@ -262,7 +232,7 @@ onMounted(() => {
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
                 <div>
                   <p class="text-gray-500 mb-1">Shipping Address</p>
-                  <p class="text-gray-900 dark:text-white">{{ order.shippingAddress }}</p>
+                  <p class="text-gray-900 dark:text-white">{{ formatAddress(order.shippingAddress) }}</p>
                 </div>
                 <div v-if="order.trackingNumber">
                   <p class="text-gray-500 mb-1">Tracking Number</p>

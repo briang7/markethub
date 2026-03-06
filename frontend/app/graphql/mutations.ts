@@ -127,13 +127,13 @@ export const UPDATE_PRODUCT = `
 `
 
 export const PUBLISH_PRODUCT = `
-  mutation PublishProduct($id: String!) {
+  mutation PublishProduct($id: PyObjectId!) {
     publishProduct(id: $id)
   }
 `
 
 export const ARCHIVE_PRODUCT = `
-  mutation ArchiveProduct($id: String!) {
+  mutation ArchiveProduct($id: PyObjectId!) {
     archiveProduct(id: $id)
   }
 `
@@ -143,7 +143,7 @@ export const ARCHIVE_PRODUCT = `
 // ---------------------------------------------------------------------------
 
 export const ADD_TO_CART = `
-  mutation AddToCart($productId: String!, $quantity: Int!, $variantName: String!) {
+  mutation AddToCart($productId: PyObjectId!, $quantity: Int!, $variantName: String!) {
     addToCart(productId: $productId, quantity: $quantity, variantName: $variantName) {
       items {
         productId
@@ -161,7 +161,7 @@ export const ADD_TO_CART = `
 `
 
 export const UPDATE_CART_QUANTITY = `
-  mutation UpdateCartQuantity($productId: String!, $quantity: Int!, $variantName: String!) {
+  mutation UpdateCartQuantity($productId: PyObjectId!, $quantity: Int!, $variantName: String!) {
     updateCartQuantity(productId: $productId, quantity: $quantity, variantName: $variantName) {
       items {
         productId
@@ -179,7 +179,7 @@ export const UPDATE_CART_QUANTITY = `
 `
 
 export const REMOVE_FROM_CART = `
-  mutation RemoveFromCart($productId: String!, $variantName: String!) {
+  mutation RemoveFromCart($productId: PyObjectId!, $variantName: String!) {
     removeFromCart(productId: $productId, variantName: $variantName) {
       items {
         productId
@@ -306,7 +306,7 @@ export const CREATE_REVIEW = `
 // ---------------------------------------------------------------------------
 
 export const TOGGLE_WISHLIST = `
-  mutation ToggleWishlist($productId: String!) {
+  mutation ToggleWishlist($productId: PyObjectId!) {
     toggleWishlist(productId: $productId)
   }
 `

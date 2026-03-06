@@ -1,17 +1,20 @@
 <script setup lang="ts">
-// TODO: Wire up with actual GraphQL query via villus
-// import { useQuery, useMutation } from 'villus'
-// import { SELLER_PRODUCTS_QUERY, TOGGLE_PRODUCT_STATUS, DELETE_PRODUCT } from '~/graphql/queries/seller'
+import { PRODUCTS_QUERY, VENDORS_QUERY } from '~/graphql/queries'
+import { CREATE_PRODUCT, PUBLISH_PRODUCT, ARCHIVE_PRODUCT } from '~/graphql/mutations'
+import { useAuthStore } from '~/stores/auth'
 
 definePageMeta({
   layout: 'seller',
 })
 
+const config = useRuntimeConfig()
+const authStore = useAuthStore()
 const isLoading = ref(true)
 const showAddModal = ref(false)
 const searchQuery = ref('')
 const statusFilter = ref('all')
 const selectedProducts = ref<string[]>([])
+const vendorId = ref<string | null>(null)
 
 interface SellerProduct {
   id: string
@@ -19,7 +22,7 @@ interface SellerProduct {
   slug: string
   price: number
   stock: number
-  status: 'active' | 'draft' | 'archived'
+  status: string
   category: string
   imageUrl: string
   sales: number
@@ -32,18 +35,17 @@ const products = ref<SellerProduct[]>([])
 
 const statusOptions = [
   { value: 'all', label: 'All Status' },
-  { value: 'active', label: 'Active' },
+  { value: 'published', label: 'Active' },
   { value: 'draft', label: 'Draft' },
   { value: 'archived', label: 'Archived' },
 ]
 
 const statusColors: Record<string, string> = {
-  active: 'success',
+  published: 'success',
   draft: 'warning',
   archived: 'gray',
 }
 
-// New product form
 const newProduct = reactive({
   name: '',
   description: '',
@@ -55,58 +57,131 @@ const newProduct = reactive({
   tags: '',
 })
 
+function getAuthHeaders() {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (authStore.accessToken) headers.Authorization = `Bearer ${authStore.accessToken}`
+  return headers
+}
+
 async function fetchProducts() {
   isLoading.value = true
-  // TODO: Replace with actual GraphQL query
-  await new Promise(resolve => setTimeout(resolve, 700))
+  try {
+    const headers = getAuthHeaders()
 
-  products.value = [
-    { id: 'sp1', name: 'Wireless Headphones Pro', slug: 'wireless-headphones-pro', price: 199.99, stock: 24, status: 'active', category: 'Electronics', imageUrl: 'https://picsum.photos/seed/sp1/100/100', sales: 128, rating: 4.5, reviewCount: 89, createdAt: '2025-11-15' },
-    { id: 'sp2', name: 'Studio Monitor Speakers', slug: 'studio-monitor-speakers', price: 349.99, stock: 12, status: 'active', category: 'Electronics', imageUrl: 'https://picsum.photos/seed/sp2/100/100', sales: 45, rating: 4.8, reviewCount: 32, createdAt: '2025-12-01' },
-    { id: 'sp3', name: 'Bluetooth Portable Speaker', slug: 'bluetooth-portable-speaker', price: 79.99, stock: 56, status: 'active', category: 'Electronics', imageUrl: 'https://picsum.photos/seed/sp3/100/100', sales: 234, rating: 4.6, reviewCount: 156, createdAt: '2025-10-20' },
-    { id: 'sp4', name: 'USB-C Audio DAC', slug: 'usb-c-audio-dac', price: 59.99, stock: 0, status: 'draft', category: 'Electronics', imageUrl: 'https://picsum.photos/seed/sp4/100/100', sales: 0, rating: 0, reviewCount: 0, createdAt: '2026-02-28' },
-    { id: 'sp5', name: 'In-Ear Monitor Set', slug: 'in-ear-monitor-set', price: 149.99, stock: 18, status: 'active', category: 'Electronics', imageUrl: 'https://picsum.photos/seed/sp5/100/100', sales: 67, rating: 4.7, reviewCount: 45, createdAt: '2026-01-10' },
-    { id: 'sp6', name: 'Portable Headphone Amp', slug: 'portable-headphone-amp', price: 89.99, stock: 8, status: 'active', category: 'Electronics', imageUrl: 'https://picsum.photos/seed/sp6/100/100', sales: 34, rating: 4.3, reviewCount: 12, createdAt: '2025-09-05' },
-    { id: 'sp7', name: 'Condenser Microphone Bundle', slug: 'condenser-microphone-bundle', price: 129.99, stock: 0, status: 'archived', category: 'Electronics', imageUrl: 'https://picsum.photos/seed/sp7/100/100', sales: 89, rating: 4.9, reviewCount: 67, createdAt: '2025-06-15' },
-    { id: 'sp8', name: 'Audio Interface Pro', slug: 'audio-interface-pro', price: 219.99, stock: 6, status: 'active', category: 'Electronics', imageUrl: 'https://picsum.photos/seed/sp8/100/100', sales: 78, rating: 4.4, reviewCount: 34, createdAt: '2025-08-20' },
-  ]
+    // Get vendor ID first
+    const vendorsRes = await $fetch<any>(config.public.graphqlUrl as string, {
+      method: 'POST', headers,
+      body: { query: VENDORS_QUERY },
+    })
+    const myVendor = vendorsRes.data?.vendors?.find((v: any) => v.userId === authStore.user?.id)
+    if (!myVendor) { isLoading.value = false; return }
+    vendorId.value = myVendor.id
 
-  isLoading.value = false
+    // Fetch vendor's products (including all statuses via direct query)
+    const productsRes = await $fetch<any>(config.public.graphqlUrl as string, {
+      method: 'POST', headers,
+      body: { query: PRODUCTS_QUERY, variables: { vendorId: myVendor.id, first: 100 } },
+    })
+
+    if (productsRes.data?.products?.edges) {
+      products.value = productsRes.data.products.edges.map((e: any) => {
+        const p = e.node
+        return {
+          id: p.id,
+          name: p.name,
+          slug: p.slug,
+          price: p.price,
+          stock: p.stock,
+          status: p.status,
+          category: p.categoryName || '',
+          imageUrl: p.images?.[0] || `https://picsum.photos/seed/${p.slug}/100/100`,
+          sales: 0,
+          rating: p.rating,
+          reviewCount: p.reviewCount,
+          createdAt: p.createdAt,
+        }
+      })
+    }
+  } catch {
+    // Handle error
+  } finally {
+    isLoading.value = false
+  }
 }
 
 const filteredProducts = computed(() => {
   let result = products.value
-
   if (statusFilter.value !== 'all') {
     result = result.filter(p => p.status === statusFilter.value)
   }
-
   if (searchQuery.value) {
     const q = searchQuery.value.toLowerCase()
-    result = result.filter(p =>
-      p.name.toLowerCase().includes(q) || p.category.toLowerCase().includes(q),
-    )
+    result = result.filter(p => p.name.toLowerCase().includes(q) || p.category.toLowerCase().includes(q))
   }
-
   return result
 })
 
 async function toggleStatus(product: SellerProduct) {
-  const newStatus = product.status === 'active' ? 'draft' : 'active'
-  // TODO: Replace with actual GraphQL mutation
-  product.status = newStatus
+  try {
+    const headers = getAuthHeaders()
+    const mutation = product.status === 'published' ? ARCHIVE_PRODUCT : PUBLISH_PRODUCT
+    const res = await $fetch<any>(config.public.graphqlUrl as string, {
+      method: 'POST', headers,
+      body: { query: mutation, variables: { id: product.id } },
+    })
+    if (!res.errors) {
+      product.status = product.status === 'published' ? 'archived' : 'published'
+    }
+  } catch { /* Handle error */ }
 }
 
 async function archiveProduct(product: SellerProduct) {
-  // TODO: Replace with actual GraphQL mutation
-  product.status = 'archived'
+  try {
+    const headers = getAuthHeaders()
+    const res = await $fetch<any>(config.public.graphqlUrl as string, {
+      method: 'POST', headers,
+      body: { query: ARCHIVE_PRODUCT, variables: { id: product.id } },
+    })
+    if (!res.errors) {
+      product.status = 'archived'
+    }
+  } catch { /* Handle error */ }
 }
 
 async function handleAddProduct() {
-  // TODO: Replace with actual GraphQL mutation
-  showAddModal.value = false
-  // Reset form
-  Object.assign(newProduct, { name: '', description: '', price: 0, compareAtPrice: 0, category: '', stock: 0, sku: '', tags: '' })
+  try {
+    const headers = getAuthHeaders()
+    const res = await $fetch<any>(config.public.graphqlUrl as string, {
+      method: 'POST', headers,
+      body: {
+        query: CREATE_PRODUCT,
+        variables: {
+          input: {
+            name: newProduct.name,
+            description: newProduct.description,
+            categoryId: newProduct.category,
+            price: newProduct.price,
+            compareAtPrice: newProduct.compareAtPrice || undefined,
+            stock: newProduct.stock,
+            sku: newProduct.sku || undefined,
+            tags: newProduct.tags ? newProduct.tags.split(',').map(t => t.trim()) : [],
+            images: [],
+          },
+        },
+      },
+    })
+
+    if (res.data?.createProduct) {
+      const p = res.data.createProduct
+      products.value.unshift({
+        id: p.id, name: p.name, slug: p.slug, price: p.price, stock: p.stock,
+        status: p.status, category: p.categoryName || '', imageUrl: p.images?.[0] || '',
+        sales: 0, rating: 0, reviewCount: 0, createdAt: p.createdAt,
+      })
+      showAddModal.value = false
+      Object.assign(newProduct, { name: '', description: '', price: 0, compareAtPrice: 0, category: '', stock: 0, sku: '', tags: '' })
+    }
+  } catch { /* Handle error */ }
 }
 
 function formatPrice(val: number) {
@@ -119,21 +194,15 @@ function formatDate(d: string) {
 
 function toggleSelect(id: string) {
   const idx = selectedProducts.value.indexOf(id)
-  if (idx >= 0) {
-    selectedProducts.value.splice(idx, 1)
-  } else {
-    selectedProducts.value.push(id)
-  }
+  if (idx >= 0) selectedProducts.value.splice(idx, 1)
+  else selectedProducts.value.push(id)
 }
 
 const allSelected = computed(() => selectedProducts.value.length === filteredProducts.value.length && filteredProducts.value.length > 0)
 
 function toggleSelectAll() {
-  if (allSelected.value) {
-    selectedProducts.value = []
-  } else {
-    selectedProducts.value = filteredProducts.value.map(p => p.id)
-  }
+  if (allSelected.value) selectedProducts.value = []
+  else selectedProducts.value = filteredProducts.value.map(p => p.id)
 }
 
 onMounted(() => {
@@ -149,22 +218,12 @@ onMounted(() => {
         <h1 class="text-3xl font-bold text-gray-900 dark:text-white">Products</h1>
         <p class="text-gray-500 mt-1">Manage your product catalog</p>
       </div>
-      <UButton
-        label="Add Product"
-        icon="i-heroicons-plus"
-        size="lg"
-        @click="showAddModal = true"
-      />
+      <UButton label="Add Product" icon="i-heroicons-plus" size="lg" @click="showAddModal = true" />
     </div>
 
     <!-- Filters -->
     <div class="flex flex-col sm:flex-row items-start sm:items-center gap-4">
-      <UInput
-        v-model="searchQuery"
-        placeholder="Search products..."
-        icon="i-heroicons-magnifying-glass"
-        class="w-full sm:w-72"
-      />
+      <UInput v-model="searchQuery" placeholder="Search products..." icon="i-heroicons-magnifying-glass" class="w-full sm:w-72" />
       <div class="flex items-center gap-2">
         <button
           v-for="opt in statusOptions"
@@ -220,18 +279,12 @@ onMounted(() => {
           <thead>
             <tr class="border-b border-gray-200 dark:border-gray-800">
               <th class="px-4 py-3 w-10">
-                <input
-                  type="checkbox"
-                  :checked="allSelected"
-                  class="rounded border-gray-300 text-primary focus:ring-primary"
-                  @change="toggleSelectAll"
-                >
+                <input type="checkbox" :checked="allSelected" class="rounded border-gray-300 text-primary focus:ring-primary" @change="toggleSelectAll">
               </th>
               <th class="text-left text-xs font-semibold text-gray-500 uppercase tracking-wider px-4 py-3">Product</th>
               <th class="text-left text-xs font-semibold text-gray-500 uppercase tracking-wider px-4 py-3">Status</th>
               <th class="text-left text-xs font-semibold text-gray-500 uppercase tracking-wider px-4 py-3">Price</th>
               <th class="text-left text-xs font-semibold text-gray-500 uppercase tracking-wider px-4 py-3">Stock</th>
-              <th class="text-left text-xs font-semibold text-gray-500 uppercase tracking-wider px-4 py-3">Sales</th>
               <th class="text-left text-xs font-semibold text-gray-500 uppercase tracking-wider px-4 py-3">Rating</th>
               <th class="text-right text-xs font-semibold text-gray-500 uppercase tracking-wider px-4 py-3">Actions</th>
             </tr>
@@ -244,12 +297,7 @@ onMounted(() => {
               :class="selectedProducts.includes(product.id) && 'bg-primary/5'"
             >
               <td class="px-4 py-3">
-                <input
-                  type="checkbox"
-                  :checked="selectedProducts.includes(product.id)"
-                  class="rounded border-gray-300 text-primary focus:ring-primary"
-                  @change="toggleSelect(product.id)"
-                >
+                <input type="checkbox" :checked="selectedProducts.includes(product.id)" class="rounded border-gray-300 text-primary focus:ring-primary" @change="toggleSelect(product.id)">
               </td>
               <td class="px-4 py-3">
                 <div class="flex items-center gap-3">
@@ -262,29 +310,16 @@ onMounted(() => {
               </td>
               <td class="px-4 py-3">
                 <button @click="toggleStatus(product)">
-                  <UBadge
-                    :color="(statusColors[product.status] as any) || 'gray'"
-                    variant="subtle"
-                    size="sm"
-                    class="cursor-pointer hover:opacity-80 transition-opacity"
-                  >
+                  <UBadge :color="(statusColors[product.status] as any) || 'gray'" variant="subtle" size="sm" class="cursor-pointer hover:opacity-80 transition-opacity">
                     {{ product.status.charAt(0).toUpperCase() + product.status.slice(1) }}
                   </UBadge>
                 </button>
               </td>
-              <td class="px-4 py-3 text-sm font-semibold text-gray-900 dark:text-white">
-                {{ formatPrice(product.price) }}
-              </td>
+              <td class="px-4 py-3 text-sm font-semibold text-gray-900 dark:text-white">{{ formatPrice(product.price) }}</td>
               <td class="px-4 py-3">
-                <span
-                  class="text-sm font-medium"
-                  :class="product.stock === 0 ? 'text-red-500' : product.stock < 10 ? 'text-amber-500' : 'text-gray-900 dark:text-white'"
-                >
+                <span class="text-sm font-medium" :class="product.stock === 0 ? 'text-red-500' : product.stock < 10 ? 'text-amber-500' : 'text-gray-900 dark:text-white'">
                   {{ product.stock === 0 ? 'Out of stock' : product.stock }}
                 </span>
-              </td>
-              <td class="px-4 py-3 text-sm text-gray-600 dark:text-gray-400">
-                {{ product.sales }}
               </td>
               <td class="px-4 py-3">
                 <div v-if="product.rating > 0" class="flex items-center gap-1 text-sm">
@@ -296,21 +331,8 @@ onMounted(() => {
               </td>
               <td class="px-4 py-3 text-right">
                 <div class="flex items-center justify-end gap-1">
-                  <UButton
-                    icon="i-heroicons-pencil-square"
-                    variant="ghost"
-                    size="xs"
-                    :to="`/seller/products/${product.slug}`"
-                    aria-label="Edit"
-                  />
-                  <UButton
-                    icon="i-heroicons-archive-box"
-                    variant="ghost"
-                    size="xs"
-                    color="warning"
-                    aria-label="Archive"
-                    @click="archiveProduct(product)"
-                  />
+                  <UButton icon="i-heroicons-pencil-square" variant="ghost" size="xs" :to="`/seller/products/${product.slug}`" aria-label="Edit" />
+                  <UButton icon="i-heroicons-archive-box" variant="ghost" size="xs" color="warning" aria-label="Archive" @click="archiveProduct(product)" />
                 </div>
               </td>
             </tr>
@@ -327,17 +349,10 @@ onMounted(() => {
             <label class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5 block">Product Name</label>
             <UInput v-model="newProduct.name" placeholder="e.g. Wireless Headphones Pro" />
           </div>
-
           <div>
             <label class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5 block">Description</label>
-            <textarea
-              v-model="newProduct.description"
-              rows="3"
-              class="w-full rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 px-3 py-2 text-sm text-gray-900 dark:text-white focus:ring-2 focus:ring-primary focus:border-primary"
-              placeholder="Describe your product..."
-            />
+            <textarea v-model="newProduct.description" rows="3" class="w-full rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 px-3 py-2 text-sm text-gray-900 dark:text-white focus:ring-2 focus:ring-primary focus:border-primary" placeholder="Describe your product..." />
           </div>
-
           <div class="grid grid-cols-2 gap-4">
             <div>
               <label class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5 block">Price</label>
@@ -348,29 +363,24 @@ onMounted(() => {
               <UInput v-model.number="newProduct.compareAtPrice" type="number" placeholder="0.00" icon="i-heroicons-currency-dollar" />
             </div>
           </div>
-
           <div class="grid grid-cols-2 gap-4">
             <div>
-              <label class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5 block">Category</label>
-              <UInput v-model="newProduct.category" placeholder="e.g. Electronics" />
+              <label class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5 block">Category ID</label>
+              <UInput v-model="newProduct.category" placeholder="Category ObjectId" />
             </div>
             <div>
               <label class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5 block">SKU</label>
               <UInput v-model="newProduct.sku" placeholder="e.g. WH-PRO-001" />
             </div>
           </div>
-
           <div>
             <label class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5 block">Stock Quantity</label>
             <UInput v-model.number="newProduct.stock" type="number" placeholder="0" />
           </div>
-
           <div>
             <label class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5 block">Tags (comma-separated)</label>
             <UInput v-model="newProduct.tags" placeholder="wireless, audio, headphones" />
           </div>
-
-          <!-- Image upload placeholder -->
           <div>
             <label class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5 block">Product Images</label>
             <div class="border-2 border-dashed border-gray-300 dark:border-gray-700 rounded-xl p-8 text-center hover:border-primary/50 transition-colors cursor-pointer">
@@ -381,7 +391,6 @@ onMounted(() => {
           </div>
         </form>
       </template>
-
       <template #footer>
         <div class="flex justify-end gap-3">
           <UButton label="Cancel" variant="outline" @click="showAddModal = false" />
