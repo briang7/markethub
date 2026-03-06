@@ -16,6 +16,7 @@
     "@oxc-transform/binding-win32-x64-msvc": "^0.112.0",
     "@parcel/watcher-win32-x64": "^2.5.6",
     "@pinia/nuxt": "^0.11.3",
+    "@stripe/stripe-js": "^8.9.0",
     "@tailwindcss/oxide-win32-x64-msvc": "^4.2.1",
     "@vueuse/core": "^14.2.1",
     "echarts": "^6.0.0",

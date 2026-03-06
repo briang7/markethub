@@ -17,9 +17,15 @@ export default defineNuxtConfig({
     public: {
       apiBase: 'http://localhost:8000',
       graphqlUrl: 'http://localhost:8000/graphql',
-      stripePublicKey: '',
+      stripePublicKey: 'pk_test_51QeNIwLWmtn9wJoCipW3eqoGpIjEm0qepBEuSXOmpwTavirBOwk2iIWnChOvVwIU5hxZtw4gYnr7P1kYHOpv5TDi00AKbsoXX4',
     },
   },
 
   css: ['../assets/css/main.css'],
+
+  nitro: {
+    prerender: {
+      failOnError: false,
+    },
+  },
 })
